@@ -1,30 +1,67 @@
-const KEY = 'budget-planner';
-const empty = () => ({ token: null, cursor: 0, records: {}, pending: [] });
-let state = load();
-let running = null;
-const listeners = new Set();
-export const status = { text: '', loggedOut: false };
+import { toRestore } from './backup.js';
 
-function load() {
-  try { return { ...empty(), ...JSON.parse(localStorage.getItem(KEY)) }; } catch { return empty(); }
+// Entries live in IndexedDB, one row each, so saving stays quick and years of them fit.
+const empty = () => ({ token: null, cursor: 0, records: {}, pending: [] });
+let state = empty(), db = null, list = null, running = null;
+const listeners = new Set(), tabs = new BroadcastChannel('budget-planner');
+export const status = { text: '', loggedOut: false };
+const NOT_SAVED = 'This browser couldn’t save your last entry. Free up some space, and stay online so it reaches your account.';
+
+const done = request => new Promise((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+async function load() {
+  if (!db) return;
+  const tx = db.transaction(['records', 'pending', 'meta']);
+  const [records, pending, meta] = await Promise.all([done(tx.objectStore('records').getAll()), done(tx.objectStore('pending').getAllKeys()), done(tx.objectStore('meta').get('login'))]);
+  state = { ...empty(), ...meta, records: Object.fromEntries(records.map(r => [r.id, r])), pending };
+  list = null;
 }
-function save() { localStorage.setItem(KEY, JSON.stringify(state)); }
+/** Resolves once saved entries are loaded. */
+export const ready = (async () => {
+  try {
+    const request = indexedDB.open('budget-planner', 1);
+    request.onupgradeneeded = () => { request.result.createObjectStore('records', { keyPath: 'id' }); request.result.createObjectStore('pending'); request.result.createObjectStore('meta'); };
+    db = await done(request);
+    await load();
+  } catch (e) { console.error(e); status.text = 'This browser can’t keep entries on this device. They’re still saved to your account while you’re online.'; }
+})();
+
+/** Saves the given rows and the login in one step. */
+async function save(ids = [], sent = []) {
+  list = null;
+  if (!db) return;
+  try {
+    const tx = db.transaction(['records', 'pending', 'meta'], 'readwrite');
+    for (const id of ids) tx.objectStore('records').put(state.records[id]);
+    for (const id of ids) if (state.pending.includes(id)) tx.objectStore('pending').put(1, id);
+    for (const id of sent) tx.objectStore('pending').delete(id);
+    tx.objectStore('meta').put({ token: state.token, cursor: state.cursor }, 'login');
+    await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = () => reject(tx.error); });
+    tabs.postMessage('changed');
+  } catch (e) { console.error(e); status.text = NOT_SAVED; changed(); }
+}
 function changed() { listeners.forEach(f => f()); }
+tabs.onmessage = async () => { await load(); changed(); };
 export const onChange = f => listeners.add(f);
-export const records = () => Object.values(state.records);
+export const records = () => list ||= Object.values(state.records);
 export const loggedIn = () => !!state.token;
 export const pendingCount = () => state.pending.length;
 
-// Another tab changed the data.
-addEventListener('storage', e => { if (e.key === KEY) { state = load(); changed(); } });
-
-export function put(type, data, id = crypto.randomUUID(), deleted = false) {
-  const old = state.records[id];
-  state.records[id] = { id, type, updatedAt: Math.max(Date.now(), (old?.updatedAt || 0) + 1), deleted, data };
-  if (!state.pending.includes(id)) state.pending.push(id);
-  save(); changed(); sync();
+function putAll(entries) {
+  const waiting = new Set(state.pending);
+  for (const { type, data, id, deleted } of entries) {
+    state.records[id] = { id, type, updatedAt: Math.max(Date.now(), (state.records[id]?.updatedAt || 0) + 1), deleted, data };
+    waiting.add(id);
+  }
+  state.pending = [...waiting];
+  save(entries.map(e => e.id)); changed(); sync();
 }
+export const put = (type, data, id = crypto.randomUUID(), deleted = false) => putAll([{ type, data, id, deleted }]);
 export const remove = r => put(r.type, r.data, r.id, true);
+export function restore(saved) {
+  const back = toRestore(records(), saved);
+  if (back.length) putAll(back);
+  return back.length;
+}
 
 async function post(path, body) {
   const res = await fetch('/api/' + path, { method: 'POST', headers: { authorization: `Bearer ${state.token || ''}` }, body: JSON.stringify(body) });
@@ -46,8 +83,8 @@ async function run() {
       const sent = state.pending.slice(0, 500).map(id => state.records[id]);
       const out = await post('sync', { since: state.cursor, changes: sent });
       // An entry edited again while it was being sent stays pending.
-      const done = new Set(sent.filter(r => state.records[r.id] === r || state.records[r.id]?.updatedAt === r.updatedAt).map(r => r.id));
-      state.pending = state.pending.filter(id => !done.has(id));
+      const ok = new Set(sent.filter(r => state.records[r.id] === r || state.records[r.id]?.updatedAt === r.updatedAt).map(r => r.id));
+      state.pending = state.pending.filter(id => !ok.has(id));
       for (const r of out.changes) {
         if (state.pending.includes(r.id)) continue;
         const old = state.records[r.id];
@@ -55,7 +92,7 @@ async function run() {
         state.records[r.id] = r;
       }
       state.cursor = out.cursor;
-      save();
+      await save(out.changes.filter(r => state.records[r.id] === r).map(r => r.id), [...ok]);
     } while (state.pending.length);
     status.text = ''; status.loggedOut = false;
   } catch (e) {
@@ -82,18 +119,36 @@ export async function login(password) {
   const { salt } = await serverStatus();
   await start((await post('login', { key: await stretch(password, salt) })).token);
 }
+const newSalt = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+export async function changePassword(old, next) {
+  const { salt } = await serverStatus(), fresh = newSalt();
+  const [key, newKey] = await Promise.all([stretch(old, salt), stretch(next, fresh)]);
+  await post('password', { key, newKey, salt: fresh });
+}
+export async function reset(code, password) {
+  const salt = newSalt();
+  await start((await post('reset', { code: code.trim(), salt, key: await stretch(password, salt) })).token);
+}
 export async function setup(code, password, settings) {
-  const salt = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+  const salt = newSalt();
   const { token } = await post('setup', { code: code.trim(), salt, key: await stretch(password, salt) });
   await start(token);
   put('settings', settings, 'settings');
 }
 async function start(token) {
   state.token = token; status.text = ''; status.loggedOut = false;
-  save(); await sync(); changed();
+  await save(); await sync(); changed();
+  // Asks the browser not to clear the entries when space runs low.
+  navigator.storage?.persist?.().catch(() => {});
 }
 export async function logout() {
   await post('logout', {}).catch(() => {});
-  state = empty(); status.text = ''; status.loggedOut = false;
-  localStorage.removeItem(KEY); changed();
+  state = empty(); list = null; status.text = ''; status.loggedOut = false;
+  if (db) {
+    const tx = db.transaction(['records', 'pending', 'meta'], 'readwrite');
+    for (const name of tx.objectStoreNames) tx.objectStore(name).clear();
+    await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = () => reject(tx.error); });
+    tabs.postMessage('changed');
+  }
+  changed();
 }

@@ -19,20 +19,26 @@ export function today() {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-export const live = (records, type) => records.filter(r => r.type === type && !r.deleted);
+// Grouped once per list, because every screen asks for the same groups many times.
+const groups = new WeakMap();
+export function live(records, type) {
+  let g = groups.get(records);
+  if (!g) groups.set(records, g = Object.groupBy(records.filter(r => !r.deleted), r => r.type));
+  return g[type] || [];
+}
 const sum = (list, f) => list.reduce((t, r) => t + f(r.data), 0);
 
 /** Every bill due up to the end of `month`, with its payment if there is one. */
-function duesUntil(records, month) {
-  const payments = live(records, 'payment');
+function duesUntil(records, month, bills = live(records, 'bill')) {
+  const payments = new Map(live(records, 'payment').flatMap(p => [[`${p.data.billId}:${p.data.month}`, p], [p.data.billId, p]]));
   const out = [];
-  for (const b of live(records, 'bill')) {
+  for (const b of bills) {
     const first = monthOf(b.data.due);
     const day = b.data.due.slice(8);
     for (let m = first; m <= month; m = addMonths(m, 1)) {
       const end = lastDay(m);
       const due = `${m}-${day}` > end ? end : `${m}-${day}`;
-      const payment = payments.find(p => p.data.billId === b.id && (!b.data.monthly || p.data.month === m));
+      const payment = payments.get(b.data.monthly ? `${b.id}:${m}` : b.id);
       out.push({ billId: b.id, month: m, name: b.data.name, due, cents: payment ? payment.data.cents : b.data.cents,
         paidOn: payment ? payment.data.paidOn : null, paymentId: payment ? payment.id : null });
       if (!b.data.monthly) break;
@@ -104,7 +110,7 @@ export function upcomingBills(records, month) {
   return live(records, 'bill').flatMap(b => {
     const first = monthOf(b.data.due), m = first > next ? first : next;
     if (!b.data.monthly && first <= month) return [];
-    return duesUntil([b, ...live(records, 'payment')], m).filter(d => d.month === m && !d.paidOn);
+    return duesUntil(records, m, [b]).filter(d => d.month === m && !d.paidOn);
   }).sort((a, b) => a.due.localeCompare(b.due));
 }
 

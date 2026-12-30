@@ -1,0 +1,33 @@
+// Reads and writes the backup file. Backup.kt on the phone uses the same format.
+const text = v => typeof v === 'string' && v.length <= 200, cents = Number.isSafeInteger, flag = v => typeof v === 'boolean';
+const day = v => typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v);
+const month = v => typeof v === 'string' && day(v + '-01');
+const FIELDS = {
+  income: { name: text, cents, date: day, received: flag }, bill: { name: text, cents, due: day, monthly: flag },
+  payment: { billId: text, name: text, cents, month, paidOn: day }, expense: { cents, category: text, note: text, date: day },
+  saving: { cents, date: day, leftover: flag }, settings: { currency: v => /^[A-Z]{3}$/.test(v), savingsPlan: cents, goalName: text, goalCents: cents },
+  rollover: { choice: text },
+  payday: { name: text, cents, notify: flag, unit: v => v === 'week' || v === 'month', interval: v => cents(v) && v >= 1 && v <= 4, from: day,
+    days: v => Array.isArray(v) && v.length > 0 && v.every(d => cents(d) && d >= 0 && d <= 31) }
+};
+const good = r => r && text(r.id) && r.id && Object.hasOwn(FIELDS, r.type) && flag(r.deleted) && cents(r.updatedAt) && r.data && typeof r.data === 'object'
+  && Object.entries(FIELDS[r.type]).every(([key, check]) => check(r.data[key]));
+
+export const makeBackup = records => JSON.stringify({ app: 'budget-planner', version: 1, savedAt: new Date().toISOString(), records });
+
+export function readBackup(content) {
+  let file;
+  try { file = JSON.parse(content); } catch { /* handled below */ }
+  if (file?.app !== 'budget-planner' || !Array.isArray(file.records)) throw new Error('That file isn’t a budget planner backup.');
+  if (!file.records.every(good)) throw new Error('This backup is damaged, so nothing was restored.');
+  return file.records;
+}
+
+/** What to put back: missing, deleted or changed entries. Anything added since the backup stays. */
+export function toRestore(now, saved) {
+  const current = new Map(now.map(r => [r.id, r]));
+  return saved.filter(r => {
+    const c = current.get(r.id);
+    return !c || (!r.deleted && (c.deleted || JSON.stringify(c.data) !== JSON.stringify(r.data)));
+  });
+}

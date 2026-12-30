@@ -23,8 +23,9 @@ h2 { font-size: 1.125rem; font-weight: 700; letter-spacing: -.01em; line-height:
 main { display: grid; gap: 2rem; }
 main > *, .col > * { min-width: 0; }
 .col { display: grid; gap: 2rem; align-content: start; min-width: 0; }
+.col.tight { gap: .75rem; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
-.month { margin-bottom: 1.25rem; }
+.month { margin-bottom: 1.25rem; } .month > div { display: flex; flex-shrink: 0; }
 .buttons { display: flex; flex-wrap: wrap; gap: .75rem; }
 
 button, input, select { font: inherit; color: inherit; min-height: 48px; }
@@ -66,7 +67,7 @@ button.key:hover { background: var(--panel); }
 .dot { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
 .chips.dates { display: grid !important; grid-template-columns: repeat(7, 1fr); } .chips.dates .chip { justify-content: center; padding: 0; } .chips.dates p { grid-column: 1 / -1; }
 .chips { display: flex; flex-wrap: wrap; gap: .5rem; border: 0; margin: 0; padding: 0; min-width: 0; } .chips legend { font-weight: 600; margin-bottom: .5rem; padding: 0; }
-.pick { background: none; padding: 0; font-weight: inherit; letter-spacing: inherit; border-radius: 8px; } .pick .icon { transform: rotate(90deg); color: var(--accent); }
+.pick { white-space: nowrap; background: none; padding: 0; font-weight: inherit; letter-spacing: inherit; border-radius: 8px; } .pick .icon { transform: rotate(90deg); color: var(--accent); }
 .picker { display: grid; gap: 1.25rem; } .months { display: grid; grid-template-columns: repeat(4, 1fr); gap: .5rem; }
 .months button { flex-direction: column; gap: .25rem; min-height: 60px; padding: 0; border-radius: 14px; background: var(--bg); }
 .months [aria-current] { background: var(--ink); color: var(--bg); }
@@ -96,7 +97,8 @@ button.key:hover { background: var(--panel); }
 .tile.good { background: var(--good-bg); color: var(--good); }
 .tile.late { background: var(--warn-bg); color: var(--warn); } .tile.late small { color: inherit; }
 .what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.what button { background: none; padding: 0; min-height: 28px; text-align: left; justify-content: start; overflow-wrap: anywhere; border-radius: 6px; }
+.what button::after { content: ''; position: absolute; inset: -8px -12px -8px 0; }
+.what button { position: relative; min-width: 44px; background: none; padding: 0; min-height: 28px; text-align: left; justify-content: start; overflow-wrap: anywhere; border-radius: 6px; }
 .what strong { font-weight: 600; }
 .what small { display: block; color: var(--muted); font-size: .875rem; } .what small.warn { color: var(--warn); }
 .end { display: flex; align-items: center; justify-content: flex-end; gap: .75rem; font-weight: 650; }
@@ -122,7 +124,7 @@ dialog::backdrop { background: rgb(10 14 28 / .55); }
   nav { inset: 0 auto 0 0; width: 6rem; flex-direction: column; justify-content: flex-start; gap: .75rem; padding: 2rem .5rem; border-top: 0; border-right: 1px solid var(--line); }
   nav button { flex: 0 0 64px; }
   main.two { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 3rem; align-items: start; }
-  .hero { padding: 2rem; } .legend { grid-template-columns: repeat(4, 1fr); } #toast { bottom: 2rem; }
+  .hero { padding: 2rem; } #toast { bottom: 2rem; }
   main.one { max-width: 44rem; }
 }
 #toast { position: fixed; left: 0; right: 0; bottom: calc(6rem + env(safe-area-inset-bottom)); z-index: 2; display: grid; justify-items: center; padding: 0 1.25rem; pointer-events: none; }
@@ -138,4 +140,7 @@ main.fade { animation: appear .2s; } main.next { animation: from-right .25s ease
 @keyframes from-left { from { transform: translateX(-24px); opacity: 0; } }
 @keyframes flash { from { background: var(--good-bg); } }
 @keyframes pop { from { transform: scale(.6); } }
+@media (min-width: 76rem) { .legend { grid-template-columns: repeat(4, 1fr); } }
+@media (max-width: 26rem) { h1 { font-size: 1.25rem; } .payday .row { flex-wrap: wrap; } .payday .what { flex-basis: 100%; } .payday .row .main { flex: 1; } .hero { padding: 1.25rem; } }
+@media (max-width: 59.99rem) and (max-height: 30rem) { nav { padding: 0 .25rem env(safe-area-inset-bottom); } nav button { flex-direction: row; min-height: 44px; } nav button .icon { width: 36px; height: 26px; } #app { padding-bottom: 5rem; } }
 .calm *, .calm ::backdrop { transition: none !important; animation: none !important; }

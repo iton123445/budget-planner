@@ -38,14 +38,14 @@ private fun onDay(month: String, day: Int) = YearMonth.parse(month).let { it.atD
 
 fun List<Record>.live(type: String) = filter { it.type == type && !it.deleted }
 
-private fun duesUntil(records: List<Record>, month: String): List<Due> {
-    val payments = records.live("payment")
-    return records.live("bill").flatMap { b ->
+private fun duesUntil(records: List<Record>, month: String, bills: List<Record> = records.live("bill")): List<Due> {
+    val payments = records.live("payment").flatMap { listOf("${it.str("billId")}:${it.str("month")}" to it, it.str("billId") to it) }.toMap()
+    return bills.flatMap { b ->
         val first = monthOf(b.str("due"))
         val day = b.str("due").drop(8).toInt()
         val months = if (b.flag("monthly")) generateSequence(first) { addMonths(it, 1) } else sequenceOf(first)
         months.takeWhile { it <= month }.map { m ->
-            val p = payments.find { it.str("billId") == b.id && (!b.flag("monthly") || it.str("month") == m) }
+            val p = payments[if (b.flag("monthly")) "${b.id}:$m" else b.id]
             Due(b.id, m, b.str("name"), onDay(m, day), p?.cents ?: b.cents, p?.str("paidOn"), p?.id)
         }.toList()
     }
@@ -114,7 +114,7 @@ fun upcomingBills(records: List<Record>, month: String): List<Due> {
         val first = monthOf(b.str("due"))
         val m = maxOf(first, next)
         if (!b.flag("monthly") && first <= month) emptyList()
-        else duesUntil(records.live("payment") + b, m).filter { it.month == m && it.paidOn == null }
+        else duesUntil(records, m, listOf(b)).filter { it.month == m && it.paidOn == null }
     }.sortedBy { it.due }
 }
 

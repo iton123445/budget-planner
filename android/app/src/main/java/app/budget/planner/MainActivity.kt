@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -34,7 +35,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import java.io.IOException
 import kotlin.math.abs
@@ -70,7 +73,7 @@ private fun Login(state: State, status: SyncStatus) {
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).systemBarsPadding().imePadding().padding(24.dp), Arrangement.spacedBy(16.dp, Alignment.CenterVertically)) {
         Text("Budget planner", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Text(if (status.loggedOut) status.text else "Log in with the password you chose on the website.", color = LocalPalette.current.muted)
+        Text(if (status.loggedOut) status.text else "Log in with the password you chose on the website. Forgot it? Reset it there.", color = LocalPalette.current.muted)
         OutlinedTextField(site, { site = it }, Modifier.fillMaxWidth().testTag("site"), label = { Text("Website address") }, singleLine = true, shape = RoundedCornerShape(12.dp),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
         OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth().testTag("password"), label = { Text("Password") }, singleLine = true, shape = RoundedCornerShape(12.dp),
@@ -90,7 +93,7 @@ private fun Login(state: State, status: SyncStatus) {
 }
 
 /** What every screen can do. */
-class Actions(val open: (Form) -> Unit, val go: (String) -> Unit, val showMonth: (String) -> Unit, val say: (String, (() -> Unit)?) -> Unit) {
+class Actions(val open: (Form) -> Unit, val go: (String) -> Unit, val showMonth: (String) -> Unit, val say: (String, (() -> Unit)?) -> Unit, val backup: () -> Unit, val restore: () -> Unit) {
     fun receive(r: Record, money: Money) {
         fun save(received: Boolean) = Store.put("income", r.id, data = JsonObject(r.data + ("received" to JsonPrimitive(received))))
         save(true)
@@ -119,13 +122,42 @@ private fun Planner(state: State, status: SyncStatus) {
     var picking by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    fun message(text: String) { scope.launch { snackbar.showSnackbar(text) } }
+    var restoring by remember { mutableStateOf<List<Record>?>(null) }
+    val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                try {
+                    context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(makeBackup(Store.state.value.records.values).encodeToByteArray()) }
+                    true
+                } catch (e: IOException) { android.util.Log.e("Backup", "Could not write", e); false }
+            }
+            message(if (saved) "Backup saved." else "The backup could not be saved there. Try another folder.")
+        }
+    }
+    val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            try { restoring = withContext(Dispatchers.IO) { readBackup(context.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() }) } }
+            catch (e: BadBackup) { message(e.message!!) }
+            catch (e: IOException) { message("That file could not be opened.") }
+        }
+    }
+    restoring?.let { saved ->
+        AlertDialog({ restoring = null }, title = { Text("Restore this backup?") }, text = { Text("Entries in it replace the ones here. Anything you added since then stays.") },
+            confirmButton = { TextButton({
+                restoring = null
+                val n = Store.restore(saved)
+                message(if (n == 0) "Everything in this backup is already here." else if (n == 1) "1 entry restored." else "$n entries restored.")
+            }) { Text("Restore") } }, dismissButton = { TextButton({ restoring = null }) { Text("Cancel") } })
+    }
     val actions = remember {
-        Actions({ form = it }, { tab = it }, { month = it }) { text, undo ->
+        Actions({ form = it }, { tab = it }, { month = it }, backup = { saveFile.launch("budget-backup-${today()}.json") }, restore = { openFile.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }, say = { text, undo ->
             scope.launch {
                 snackbar.currentSnackbarData?.dismiss()
                 if (snackbar.showSnackbar(text, if (undo != null) "Undo" else null, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) undo?.invoke()
             }
-        }
+        })
     }
     if (Build.VERSION.SDK_INT >= 33) {
         val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -136,7 +168,7 @@ private fun Planner(state: State, status: SyncStatus) {
     Scaffold(snackbarHost = { SnackbarHost(snackbar) }, bottomBar = {
         NavigationBar { TABS.forEach { (name, icon) -> NavigationBarItem(tab == name, { tab = name }, { Icon(painterResource(icon), null) }, label = { Text(name, maxLines = 1, fontSize = 11.sp) }) } }
     }) { inside ->
-        Column(Modifier.padding(inside).fillMaxSize()) {
+        Column(Modifier.padding(inside).fillMaxSize().wrapContentWidth().widthIn(max = 640.dp).fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Choose another month") { picking = true }.heightIn(min = 48.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
                     Text(monthName(month), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -531,6 +563,11 @@ private fun LazyListScope.settings(records: List<Record>, pending: Int, money: M
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton({ choosing = true }, Modifier.fillMaxWidth().height(52.dp)) { Text("Currency: ${money.code}") }
             Empty("This planner only tracks money. It never connects to your bank.")
+            Text("Backup", fontWeight = FontWeight.Bold)
+            Text("Saves every entry to a file. Anyone who has the file can read it, so keep it somewhere private.", color = LocalPalette.current.muted)
+            OutlinedButton(actions.backup, Modifier.fillMaxWidth()) { Text("Save a backup") }
+            OutlinedButton(actions.restore, Modifier.fillMaxWidth()) { Text("Restore a backup") }
+            Empty("To change your password, open Settings on the website.")
             OutlinedButton({ if (pending > 0) leaving = true else logout() }) { Text("Log out") }
         }
         if (choosing) AlertDialog({ choosing = false }, confirmButton = { TextButton({ choosing = false }) { Text("Cancel") } }, title = { Text("Currency") }, text = {

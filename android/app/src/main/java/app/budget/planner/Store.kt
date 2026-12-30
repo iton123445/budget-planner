@@ -38,6 +38,7 @@ object Store {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val syncing = Mutex()
     private lateinit var file: AtomicFile
+    private var written: State? = null
     private val _state = MutableStateFlow(State())
     private val _status = MutableStateFlow(SyncStatus())
     val state: StateFlow<State> = _state
@@ -56,25 +57,42 @@ object Store {
         }
     }
 
-    @Synchronized private fun update(change: (State) -> State) {
-        val next = change(_state.value)
-        val out = file.startWrite()
-        try {
-            out.write(json.encodeToString(State.serializer(), next).encodeToByteArray())
-            file.finishWrite(out)
-        } catch (e: IOException) {
-            file.failWrite(out)
-            throw e
-        }
-        _state.value = next
+    /** Changes show at once; the file is written right after, away from the screen. */
+    private fun update(change: (State) -> State) {
+        _state.update(change)
+        scope.launch { write() }
     }
 
-    fun put(type: String, id: String = UUID.randomUUID().toString(), deleted: Boolean = false, data: JsonObject) {
+    @Synchronized private fun write() {
+        val latest = _state.value
+        if (latest === written) return
+        val out = try { file.startWrite() } catch (e: IOException) { return notSaved(e) }
+        try {
+            out.write(json.encodeToString(State.serializer(), latest).encodeToByteArray())
+            file.finishWrite(out)
+            written = latest
+        } catch (e: IOException) {
+            file.failWrite(out)
+            notSaved(e)
+        }
+    }
+    private fun notSaved(e: IOException) {
+        Log.e("Store", "Could not save", e)
+        _status.value = SyncStatus("This phone couldn\u2019t save your last entry. Free up some space, and stay online so it reaches your account.")
+    }
+
+    private fun putAll(entries: List<Record>) {
         update { s ->
-            val at = maxOf(System.currentTimeMillis(), (s.records[id]?.updatedAt ?: 0) + 1)
-            s.copy(records = s.records + (id to Record(id, type, at, deleted, data)), pending = s.pending + id)
+            val next = entries.map { it.copy(updatedAt = maxOf(System.currentTimeMillis(), (s.records[it.id]?.updatedAt ?: 0) + 1)) }
+            s.copy(records = s.records + next.associateBy { it.id }, pending = s.pending + next.map { it.id })
         }
         syncSoon()
+    }
+    fun put(type: String, id: String = UUID.randomUUID().toString(), deleted: Boolean = false, data: JsonObject) = putAll(listOf(Record(id, type, 0, deleted, data)))
+    fun restore(saved: List<Record>): Int {
+        val back = toRestore(_state.value.records, saved)
+        if (back.isNotEmpty()) putAll(back)
+        return back.size
     }
     fun remove(r: Record) = put(r.type, r.id, true, r.data)
     fun syncSoon() { scope.launch { sync() } }

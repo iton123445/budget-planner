@@ -9,6 +9,8 @@ A private planner for one person: income, salary days, bills with reminders, spe
 In `web/`: `npm ci`, `npx wrangler login`, `npx wrangler d1 create budget-planner` (put its id in `wrangler.jsonc`),
 `npx wrangler d1 execute budget-planner --remote --file schema.sql`, `npx wrangler deploy`, `npx wrangler secret put SETUP_CODE`.
 
+Keep the setup code: it also resets a forgotten password. Lost it? Run `npx wrangler secret put SETUP_CODE` again.
+
 ## Work on it
 - Website: in `web/`, put `SETUP_CODE=...` in `.dev.vars`, run the schema with `--local`, then `npm run dev`. Tests: `npm test`.
 - Phone app: `gradle testDebugUnitTest assembleDebug` in `android/` (Java 17, Android SDK 36).

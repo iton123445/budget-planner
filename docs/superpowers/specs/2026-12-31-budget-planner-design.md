@@ -39,3 +39,5 @@ Shared calculation cases (web and Kotlin), the HTTP API (login, sync), and the s
 Builder's calls: the salary reminder comes on the day and for two days after, until marked received. Record type `payday` `{name,cents,notify,unit,interval,days,from}`; its income ids are `paydayId:date`.
 - Months that haven't started can't be opened. Spending, savings and received income can't have a future date. Bill due dates, expected income and salary start dates can.
 - Tapping the month name opens a year view to jump to any older month.
+- Backup to a file and restore on both; change password on the website; reset it with the setup code (logs out other devices).
+- The website opens without internet and keeps entries in IndexedDB.

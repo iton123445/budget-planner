@@ -1,4 +1,5 @@
 import * as store from './store.js';
+import { makeBackup, readBackup } from './backup.js';
 import icons from './icons.js';
 import { summary, incomeFor, dueIncome, salaryFor, upcomingBills, billsFor, leftoverPrompt, parseCents, live, today, monthOf, addMonths, lastDay, daysBetween } from './calc.js';
 
@@ -88,9 +89,11 @@ const amount = (label, name, cents, required = true) =>
 
 function openForm(title, fields, onSave, onDelete, saveText = 'Save') {
   const error = h('p', { class: 'warn', role: 'alert' });
-  const form = h('form', { onsubmit: e => {
+  const form = h('form', { onsubmit: async e => {
     e.preventDefault();
-    const problem = onSave(Object.fromEntries(new FormData(form)), form);
+    const button = form.querySelector('.main');
+    let problem = onSave(Object.fromEntries(new FormData(form)), form);
+    if (problem instanceof Promise) { button.disabled = true; error.textContent = ''; problem = await problem; button.disabled = false; }
     if (problem) error.textContent = problem; else dialog.close();
   } }, h('h2', { id: 'dialog-title' }, title), fields, error,
   h('div', { class: 'buttons' }, h('button', { class: 'main' }, saveText),
@@ -357,6 +360,31 @@ function Savings(all) {
       [inOut(r.data.cents), h('button', { class: 'plain danger', 'aria-label': `Delete entry of ${money(r.data.cents)}`, onclick: () => removeWithUndo(r, 'Savings entry deleted.') }, 'Delete')]), r)), 'Nothing saved yet.')
   ];
 }
+const explain = err => err instanceof TypeError ? 'You seem to be offline. Try again when you’re connected.' : err.message;
+const newPassword = label => [field(label, 'password', { type: 'password', required: true, minLength: 12, autocomplete: 'new-password' }),
+  field('Repeat the password', 'repeat', { type: 'password', required: true, autocomplete: 'new-password' })];
+const MISMATCH = 'The two passwords don’t match.';
+function passwordForm() {
+  openForm('Change password', [field('Current password', 'old', { type: 'password', required: true, autocomplete: 'current-password' }), ...newPassword('New password (12 characters or more)'),
+    h('p', { class: 'muted' }, 'Your other devices will ask you to log in again.')], async v => {
+    if (v.password !== v.repeat) return MISMATCH;
+    try { await store.changePassword(v.old, v.password); toast('Password changed.'); } catch (err) { return explain(err); }
+  }, null, 'Change password');
+}
+function downloadBackup() {
+  const url = URL.createObjectURL(new Blob([makeBackup(store.records())], { type: 'application/json' }));
+  h('a', { href: url, download: `budget-backup-${today()}.json` }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  toast('Backup downloaded.');
+}
+async function restoreBackup(file) {
+  try {
+    const saved = readBackup(await file.text());
+    if (!confirm('Restore this backup? Entries in it replace the ones here. Anything you added since then stays.')) return;
+    const n = store.restore(saved);
+    toast(n ? `${n === 1 ? '1 entry' : `${n} entries`} restored.` : 'Everything in this backup is already here.');
+  } catch (err) { toast(err.message); }
+}
 const currencyNames = new Intl.DisplayNames(undefined, { type: 'currency' });
 const currencies = () => Intl.supportedValuesOf('currency');
 function Settings() {
@@ -370,33 +398,45 @@ function Settings() {
     h('label', {}, 'Animations on this device', h('select', { onchange: e => { localStorage.setItem('budget-motion', e.target.value); applyMotion(); } },
       [['device', 'Same as my device'], ['on', 'On'], ['off', 'Off']].map(([value, text]) => h('option', { value, selected: value === motion() }, text)))),
     h('p', { class: 'muted' }, 'This planner only tracks money. It never connects to your bank.'),
-    h('div', {}, h('button', { onclick: () => {
+    h('div', { class: 'col tight' }, h('h2', {}, 'Backup'), h('p', { class: 'muted' }, 'Saves every entry to a file. Anyone who has the file can read it, so keep it somewhere private.'),
+      h('div', { class: 'buttons' }, h('button', { onclick: downloadBackup }, 'Download backup'), h('button', { onclick: () => {
+        h('input', { type: 'file', accept: '.json,application/json', onchange: e => { if (e.target.files[0]) restoreBackup(e.target.files[0]); } }).click();
+      } }, 'Restore a backup'))),
+    h('div', { class: 'buttons' }, h('button', { onclick: passwordForm }, 'Change password'), h('button', { onclick: () => {
       const n = store.pendingCount();
       if (n && !confirm(`${plural(n, 'entry').replace('entrys', 'entries')} not synced yet will be lost. Log out anyway?`)) return;
       tab = 'Home'; store.logout().then(boot);
     } }, 'Log out')))];
 }
 
-function loginScreen(isSetup) {
-  const error = h('p', { class: 'warn', role: 'alert' }), button = h('button', { class: 'main' }, isSetup ? 'Create my planner' : 'Log in');
+// mode: 'login', 'setup' (first time) or 'reset' (forgotten password)
+function loginScreen(mode) {
+  const isNew = mode !== 'login';
+  const [title, action, intro] = {
+    setup: ['Set up your budget planner', 'Create my planner', 'Keep this password somewhere safe. You’ll use it here and in the phone app.'],
+    reset: ['Choose a new password', 'Save new password', 'Use the setup code you got when the planner was created. Your entries stay, and other devices will ask you to log in again.'],
+    login: ['Budget planner', 'Log in', '']
+  }[mode];
+  const error = h('p', { class: 'warn', role: 'alert' }), button = h('button', { class: 'main' }, action);
   const form = h('form', { onsubmit: async e => {
     e.preventDefault();
     const v = Object.fromEntries(new FormData(form));
-    if (isSetup && v.password !== v.repeat) { error.textContent = 'The two passwords don’t match.'; return; }
+    if (isNew && v.password !== v.repeat) { error.textContent = MISMATCH; return; }
     button.disabled = true; error.textContent = '';
     try {
-      if (isSetup) await store.setup(v.code, v.password, { currency: v.currency, savingsPlan: 0, goalName: '', goalCents: 0 });
+      if (mode === 'setup') await store.setup(v.code, v.password, { currency: v.currency, savingsPlan: 0, goalName: '', goalCents: 0 });
+      else if (mode === 'reset') await store.reset(v.code, v.password);
       else await store.login(v.password);
-      ready = true; render();
-    } catch (err) { error.textContent = err instanceof TypeError ? 'You seem to be offline. Try again when you’re connected.' : err.message; button.disabled = false; }
+      ready = true; forgot = false; render();
+    } catch (err) { error.textContent = explain(err); button.disabled = false; }
   } },
-  isSetup && field('Setup code', 'code', { required: true, autocomplete: 'off' }),
-  isSetup && field('Currency', 'currency', { required: true, value: 'USD' }, currencies()),
-  field(isSetup ? 'Choose a password (12 characters or more)' : 'Password', 'password', { type: 'password', required: true, minLength: isSetup ? 12 : 1, autocomplete: isSetup ? 'new-password' : 'current-password' }),
-  isSetup && field('Repeat the password', 'repeat', { type: 'password', required: true, autocomplete: 'new-password' }), error, button);
-  return h('main', { class: 'login' }, h('img', { class: 'mark', src: '/icon.svg', alt: '' }), h('h1', {}, isSetup ? 'Set up your budget planner' : 'Budget planner'),
-    isSetup && h('p', { class: 'muted' }, 'Keep this password somewhere safe. You’ll use it here and in the phone app.'), form);
+  isNew && field('Setup code', 'code', { required: true, autocomplete: 'off' }),
+  mode === 'setup' && field('Currency', 'currency', { required: true, value: 'USD' }, currencies()),
+  ...(isNew ? newPassword('Choose a password (12 characters or more)') : [field('Password', 'password', { type: 'password', required: true, autocomplete: 'current-password' })]),
+  error, button, mode !== 'setup' && h('button', { type: 'button', class: 'plain', onclick: () => { forgot = !forgot; render(); } }, forgot ? 'Back to log in' : 'Forgot your password?'));
+  return h('main', { class: 'login' }, h('img', { class: 'mark', src: '/icon.svg', alt: '' }), h('h1', {}, title), intro && h('p', { class: 'muted' }, intro), form);
 }
+let forgot = false;
 
 const TAB_ICONS = { Home: 'house', Bills: 'receipt-text', Money: 'wallet', Savings: 'piggy-bank', Settings: 'settings' };
 const TABS = { Home, Bills, Money, Savings, Settings };
@@ -423,9 +463,9 @@ function go(to) { if (to !== tab) enter = 'fade'; tab = to; render(); scrollTo(0
 function render() {
   document.body.classList.toggle('in', store.loggedIn() && !store.status.loggedOut);
   if (!store.loggedIn() || store.status.loggedOut) {
-    if (store.loggedIn()) return root.replaceChildren(h('p', { class: 'notice' }, store.status.text), loginScreen(false));
+    if (store.loggedIn()) return root.replaceChildren(h('p', { class: 'notice' }, store.status.text), loginScreen(forgot ? 'reset' : 'login'));
     if (loadError) return root.replaceChildren(h('main', { class: 'login' }, h('p', { role: 'alert' }, loadError), h('button', { onclick: boot }, 'Try again')));
-    if (ready !== null) root.replaceChildren(loginScreen(!ready));
+    if (ready !== null) root.replaceChildren(loginScreen(!ready ? 'setup' : forgot ? 'reset' : 'login'));
     return;
   }
   // Keep a half-typed amount when a sync redraws the page.
@@ -442,6 +482,7 @@ function render() {
 }
 
 async function boot() {
+  await store.ready;
   loadError = '';
   render();
   if (store.loggedIn()) return store.sync();
@@ -452,3 +493,4 @@ store.onChange(render);
 addEventListener('online', () => store.sync());
 document.addEventListener('visibilitychange', () => { if (!document.hidden) store.sync(); });
 boot();
+navigator.serviceWorker?.register('/sw.js').catch(e => console.error(e));

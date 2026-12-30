@@ -79,6 +79,32 @@ test('logout ends that login only', async () => {
   assert.equal((await call('/api/sync', { since: 0, changes: [] }, { auth: token })).status, 200);
 });
 
+test('changing the password needs the old one and logs out other devices', async () => {
+  const NEW = 'e'.repeat(64), SALT2 = 'f'.repeat(32), ip = '7.7.7.7';
+  const phone = (await call('/api/login', { key: KEY })).body.token;
+  assert.equal((await call('/api/password', { key: KEY, newKey: NEW, salt: SALT2 })).status, 401);
+  assert.equal((await call('/api/password', { key: NEW, newKey: NEW, salt: SALT2 }, { auth: token, ip })).status, 401);
+  assert.equal((await call('/api/password', { key: KEY, newKey: 'short', salt: SALT2 }, { auth: token, ip })).status, 400);
+  assert.equal((await call('/api/password', { key: KEY, newKey: NEW, salt: SALT2 }, { auth: token, ip })).status, 200);
+  assert.equal((await call('/api/status')).body.salt, SALT2);
+  assert.equal((await call('/api/login', { key: KEY }, { ip })).status, 401);
+  assert.equal((await call('/api/login', { key: NEW }, { ip })).status, 200);
+  assert.equal((await call('/api/sync', { since: 0, changes: [] }, { auth: phone })).status, 401);
+  assert.equal((await call('/api/sync', { since: 0, changes: [] }, { auth: token })).status, 200);
+});
+
+test('a forgotten password is reset with the setup code, entries stay', async () => {
+  const ip = '6.6.6.6';
+  assert.equal((await call('/api/reset', { code: 'wrong', key: KEY, salt: SALT }, { ip })).status, 401);
+  const old = token;
+  const res = await call('/api/reset', { code: 'test-setup-code', key: KEY, salt: SALT }, { ip });
+  assert.equal(res.status, 200);
+  token = res.body.token;
+  assert.equal((await call('/api/sync', { since: 0, changes: [] }, { auth: old })).status, 401);
+  assert.ok((await call('/api/sync', { since: 0, changes: [] }, { auth: token })).body.changes.length > 0);
+  assert.equal((await call('/api/login', { key: KEY }, { ip })).status, 200);
+});
+
 test('password guessing is slowed down', async () => {
   for (let i = 0; i < 10; i++) assert.equal((await call('/api/login', { key: 'd'.repeat(64) }, { ip: '9.9.9.9' })).status, 401);
   assert.equal((await call('/api/login', { key: KEY }, { ip: '9.9.9.9' })).status, 429);

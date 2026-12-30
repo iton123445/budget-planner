@@ -31,6 +31,19 @@ class CalcTest {
         }
     }
 
+    @Test fun backups() {
+        for (c in cases) {
+            val all = c.getValue("records").jsonArray.map { Json.decodeFromJsonElement<Record>(it) }
+            assertEquals(all, readBackup(makeBackup(all)))
+        }
+        fun rec(id: String, cents: Int, deleted: Boolean = false) = Record(id, "expense", 5, deleted, buildJsonObject { put("cents", cents); put("category", "Food"); put("note", ""); put("date", "2027-01-01") })
+        val good = makeBackup(listOf(rec("a", 1)))
+        for (bad in listOf("", "hello", "[]", "{}", good.replace("expense", "x"), good.replace(":1,\"category", ":\"1\",\"category"), good.replace("2027-01-01", "2027-02-30")))
+            assertThrows(bad, BadBackup::class.java) { readBackup(bad) }
+        val now = listOf(rec("same", 1), rec("changed", 9), rec("lost", 3, true), rec("added-later", 4), rec("kept", 6)).associateBy { it.id }
+        assertEquals(listOf("changed", "lost", "gone"), toRestore(now, listOf(rec("same", 1), rec("changed", 2), rec("lost", 3), rec("gone", 5), rec("kept", 6, true))).map { it.id })
+    }
+
     @Test fun amounts() {
         assertEquals(150050L, parseCents("1,500.50"))
         assertEquals(10L, parseCents("0.1"))

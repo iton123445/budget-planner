@@ -68,16 +68,18 @@ async function api(request, env) {
   try { body = await request.json(); } catch { return fail(400, 'That data could not be read.'); }
   if (!body || typeof body !== 'object') return fail(400, 'That data could not be read.');
 
-  if (path === '/api/sync' || path === '/api/logout') {
+  if (path === '/api/sync' || path === '/api/logout' || path === '/api/password') {
     const hash = await sessionHash(request);
     const session = await env.DB.prepare('SELECT 1 FROM sessions WHERE token_hash = ? AND expires_at > ?').bind(hash, Date.now()).first();
     if (!session) return fail(401, 'Please log in again.');
     if (path === '/api/sync') return sync(env, body);
-    await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(hash).run();
-    return json({ ok: true });
+    if (path === '/api/logout') {
+      await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(hash).run();
+      return json({ ok: true });
+    }
   }
 
-  if (path === '/api/setup' || path === '/api/login') {
+  if (['/api/setup', '/api/login', '/api/password', '/api/reset'].includes(path)) {
     const ip = request.headers.get('cf-connecting-ip') || 'unknown';
     const from = Date.now() - WINDOW_MS;
     const tries = await env.DB.prepare('SELECT count(*) AS n FROM attempts WHERE ip = ? AND at > ?').bind(ip, from).first();
@@ -90,10 +92,21 @@ async function api(request, env) {
       return fail(401, message);
     };
     // The browser or phone stretches the password into `key`; only a hash of that is stored.
-    if (typeof body.key !== 'string' || !/^[0-9a-f]{64}$/.test(body.key)) return fail(400, 'That data could not be read.');
-    if (path === '/api/setup') {
+    const hexOf = (v, n) => typeof v === 'string' && v.length === n && /^[0-9a-f]+$/.test(v);
+    if (!hexOf(body.key, 64)) return fail(400, 'That data could not be read.');
+    const setPassword = async (key, keepSession) => env.DB.batch([
+      env.DB.prepare("UPDATE meta SET value = ? WHERE key = 'salt'").bind(body.salt),
+      env.DB.prepare("UPDATE meta SET value = ? WHERE key = 'key_hash'").bind(await sha256(key)),
+      env.DB.prepare('DELETE FROM sessions WHERE token_hash <> ?').bind(keepSession)
+    ]);
+    if (path === '/api/setup' || path === '/api/reset') {
       if (!env.SETUP_CODE || !await same(body.code, env.SETUP_CODE)) return refuse('That setup code is not right.');
-      if (typeof body.salt !== 'string' || !/^[0-9a-f]{32}$/.test(body.salt)) return fail(400, 'That data could not be read.');
+      if (!hexOf(body.salt, 32)) return fail(400, 'That data could not be read.');
+      if (path === '/api/reset') {
+        if (await getMeta(env, 'salt') === null) return fail(409, 'This planner isn’t set up yet.');
+        await setPassword(body.key, '');
+        return newSession(env);
+      }
       const claimed = await env.DB.prepare("INSERT OR IGNORE INTO meta VALUES ('salt', ?), ('key_hash', ?)")
         .bind(body.salt, await sha256(body.key)).run();
       if (!claimed.meta.changes) return fail(409, 'This planner is already set up. Log in instead.');
@@ -101,6 +114,11 @@ async function api(request, env) {
     }
     const stored = await getMeta(env, 'key_hash');
     if (!stored || !await same(await sha256(body.key), stored)) return refuse('That password is not right.');
+    if (path === '/api/password') {
+      if (!hexOf(body.salt, 32) || !hexOf(body.newKey, 64)) return fail(400, 'That data could not be read.');
+      await setPassword(body.newKey, await sessionHash(request));
+      return json({ ok: true });
+    }
     return newSession(env);
   }
   return fail(404, 'Not found.');
