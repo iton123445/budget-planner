@@ -392,6 +392,54 @@ function passwordForm() {
     try { await store.changePassword(v.old, v.password); toast('Password changed.'); } catch (err) { return explain(err); }
   }, null, 'Change password');
 }
+const nameField = value => field('Username', 'name', { value: value || '', required: true, minLength: 3, maxLength: 30, autocomplete: 'username', autocapitalize: 'none', spellcheck: false });
+function renameForm() {
+  openForm('Change username', [nameField(store.user()?.name), h('p', { class: 'muted' }, 'You’ll use it the next time you log in, here and in the phone app.')], async v => {
+    try { await store.rename(v.name); toast(`Your username is now ${store.user().name}.`, null, 'users'); } catch (err) { return explain(err); }
+  });
+}
+
+/* ---------- people (owner only) ---------- */
+let people = null;
+async function loadPeople() {
+  if (!store.user()?.owner) return;
+  try { people = await store.people(); } catch (err) { people = { error: explain(err) }; }
+  if (tab === 'Settings' && !dialog.open) render();
+}
+// Runs a change to the people list, then shows the new list.
+async function managePeople(work, text) {
+  try { await work(); toast(text, null, 'users', 'info'); } catch (err) { toast(explain(err), null, 'ellipsis', 'warn'); }
+  await loadPeople();
+}
+async function shareCode(person) {
+  let made;
+  try { made = await store.invite(person?.id); } catch (err) { return toast(explain(err), null, 'ellipsis', 'warn'); }
+  const link = `${location.origin}/#${person ? 'reset' : 'join'}=${made.code}`, until = new Date(made.expires).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const text = person ? `Choose a new password for your budget planner: ${link}` : `Join my budget planner: ${link}`;
+  const box = h('input', { value: link, readOnly: true, 'aria-label': 'Link', onfocus: e => e.target.select() });
+  const copy = h('button', { class: 'main', onclick: async () => {
+    try { await navigator.clipboard.writeText(text); copy.textContent = 'Copied'; } catch { box.focus(); copy.textContent = 'Press Ctrl+C to copy'; }
+  } }, 'Copy message');
+  dialog.replaceChildren(h('div', { class: 'col tight' }, h('h2', { id: 'dialog-title' }, person ? `New password for ${person.name}` : 'Invite someone'),
+    h('p', {}, person ? `Send this link only to ${person.name}. It works once, until ${until}.` : `Send this link to one person. It works once, until ${until}. They’ll get their own private planner.`),
+    box, h('p', { class: 'muted' }, 'This link is shown only now. If you lose it, make a new one.'),
+    h('div', { class: 'buttons' }, copy, h('button', { onclick: () => dialog.close() }, 'Done'))));
+  dialog.showModal();
+  loadPeople();
+}
+function People() {
+  const others = people?.people?.filter(p => !p.owner) || [];
+  return h('section', { class: 'people' }, h('div', { class: 'row' }, h('h2', {}, 'People'), addButton('Invite someone', () => shareCode())),
+    h('p', { class: 'muted' }, 'Everyone gets their own private planner. Their entries never show here, but they are stored in your Cloudflare account, so let people know that.'),
+    !people ? h('p', { class: 'empty' }, 'Loading…') : people.error ? h('p', { class: 'empty' }, people.error)
+      : others.length ? h('ul', { class: 'list' }, others.map(p => item(iconTile('users'), p.name, `Joined ${dayName(new Date(p.since).toLocaleDateString('en-CA'))}`, [
+        h('button', { class: 'small', 'aria-label': `Reset password for ${p.name}`, onclick: () => shareCode(p) }, 'Reset password'),
+        h('button', { class: 'plain danger', 'aria-label': `Remove ${p.name}`, onclick: () => {
+          if (confirm(`Remove ${p.name}? Their account and all their entries will be deleted for good.`)) managePeople(() => store.removePerson(p.id), `${p.name} was removed.`);
+        } }, 'Remove')]))) : h('p', { class: 'empty' }, 'No one else has joined yet.'),
+    people?.invites > 0 && h('div', { class: 'row' }, h('p', { class: 'muted' }, `${plural(people.invites, 'invite')} not used yet.`),
+      h('button', { class: 'plain danger', onclick: () => managePeople(store.cancelInvites, 'Unused invites cancelled.') }, people.invites === 1 ? 'Cancel it' : 'Cancel them')));
+}
 function downloadBackup() {
   const url = URL.createObjectURL(new Blob([makeBackup(store.records())], { type: 'application/json' }));
   h('a', { href: url, download: `budget-backup-${today()}.json` }).click();
@@ -423,21 +471,25 @@ function Settings() {
       h('div', { class: 'buttons' }, h('button', { onclick: downloadBackup }, 'Download backup'), h('button', { onclick: () => {
         h('input', { type: 'file', accept: '.json,application/json', onchange: e => { if (e.target.files[0]) restoreBackup(e.target.files[0]); } }).click();
       } }, 'Restore a backup'))),
-    h('div', { class: 'buttons' }, h('button', { onclick: passwordForm }, 'Change password'), h('button', { onclick: () => {
+    store.user()?.owner && People(),
+    h('div', { class: 'col tight' }, h('h2', {}, 'Your account'), store.user() && h('p', {}, 'Logged in as ', h('strong', {}, store.user().name), '.'),
+    h('div', { class: 'buttons' }, store.user() && h('button', { onclick: renameForm }, 'Change username'), h('button', { onclick: passwordForm }, 'Change password'), h('button', { onclick: () => {
       const n = store.pendingCount();
       if (n && !confirm(`${plural(n, 'entry').replace('entrys', 'entries')} not synced yet will be lost. Log out anyway?`)) return;
-      tab = 'Home'; store.logout().then(boot).then(() => toast('You’re logged out.', null, 'check', 'info'));
-    } }, 'Log out')))];
+      tab = 'Home'; people = null; store.logout().then(boot).then(() => toast('You’re logged out.', null, 'check', 'info'));
+    } }, 'Log out'))))];
 }
 
-// mode: 'login', 'setup' (first time) or 'reset' (forgotten password)
+// mode: 'login', 'setup' (first time), 'join' (with an invite) or 'reset' (forgotten password)
 function loginScreen(mode) {
-  const isNew = mode !== 'login';
+  const isNew = mode !== 'login', creates = mode === 'setup' || mode === 'join';
   const [title, action, intro] = {
     setup: ['Set up your budget planner', 'Create my planner', 'Keep this password somewhere safe. You’ll use it here and in the phone app.'],
-    reset: ['Choose a new password', 'Save new password', 'Use the setup code you got when the planner was created. Your entries stay, and other devices will ask you to log in again.'],
+    join: ['Create your planner', 'Create my planner', 'You’ll get your own private planner. Other people using this site can’t see your entries. The person who invited you runs the site and its database, so join only if you trust them.'],
+    reset: ['Choose a new password', 'Save new password', 'Ask the person who invited you for a reset code. If you set this planner up yourself, use your setup code. Your entries stay, and other devices will ask you to log in again.'],
     login: ['Budget planner', 'Log in', '']
   }[mode];
+  const show = to => () => { screen = to; codeFromLink = ''; render(); };
   const error = h('p', { class: 'warn', role: 'alert' }), button = h('button', { class: 'main' }, action);
   const form = h('form', { onsubmit: async e => {
     e.preventDefault();
@@ -445,20 +497,37 @@ function loginScreen(mode) {
     if (isNew && v.password !== v.repeat) { error.textContent = MISMATCH; return; }
     button.disabled = true; error.textContent = '';
     try {
-      if (mode === 'setup') await store.setup(v.code, v.password, { currency: v.currency, savingsPlan: 0, goalName: '', goalCents: 0 });
+      if (creates) await store.create(mode, v.code, v.name, v.password, { currency: v.currency, savingsPlan: 0, goalName: '', goalCents: 0 });
       else if (mode === 'reset') await store.reset(v.code, v.password);
-      else await store.login(v.password);
-      ready = true; forgot = false; render();
-      toast({ setup: 'Your planner is ready.', reset: 'Password changed. You’re logged in.', login: 'Welcome back.' }[mode]);
+      else await store.login(v.name, v.password);
+      ready = true; screen = 'login'; codeFromLink = ''; render();
+      toast({ setup: 'Your planner is ready.', join: 'Your planner is ready.', reset: `Password changed. You’re logged in as ${store.user().name}.`, login: 'Welcome back.' }[mode]);
     } catch (err) { error.textContent = explain(err); button.disabled = false; }
   } },
-  isNew && field('Setup code', 'code', { required: true, autocomplete: 'off' }),
-  mode === 'setup' && field('Currency', 'currency', { required: true, value: 'USD' }, currencies()),
+  isNew && field({ setup: 'Setup code', join: 'Invite code', reset: 'Reset code or setup code' }[mode], 'code', { required: true, autocomplete: 'off', value: codeFromLink }),
+  mode !== 'reset' && nameField(mode === 'login' ? store.user()?.name : ''),
+  creates && field('Currency', 'currency', { required: true, value: 'USD' }, currencies()),
   ...(isNew ? newPassword('Choose a password (12 characters or more)') : [field('Password', 'password', { type: 'password', required: true, autocomplete: 'current-password' })]),
-  error, button, mode !== 'setup' && h('button', { type: 'button', class: 'plain', onclick: () => { forgot = !forgot; render(); } }, forgot ? 'Back to log in' : 'Forgot your password?'));
+  error, button,
+  mode === 'login' && h('button', { type: 'button', class: 'plain', onclick: show('reset') }, 'Forgot your password?'),
+  mode === 'login' && h('button', { type: 'button', class: 'plain', onclick: show('join') }, 'I have an invite'),
+  (mode === 'reset' || mode === 'join') && h('button', { type: 'button', class: 'plain', onclick: show('login') }, 'Back to log in'),
+  store.loggedIn() && h('button', { type: 'button', class: 'plain danger', onclick: () => {
+    const n = store.pendingCount();
+    if (confirm(n ? `${n === 1 ? '1 entry hasn’t' : `${n} entries haven’t`} synced and will be lost. Remove everything from this device?` : 'Remove this account’s entries from this device? They stay in the account.')) store.logout().then(boot);
+  } }, `Remove ${store.user()?.name ?? 'this account'} from this device`));
   return h('main', { class: 'login' }, h('img', { class: 'mark', src: '/icon.svg', alt: '' }), h('h1', {}, title), intro && h('p', { class: 'muted' }, intro), form);
 }
-let forgot = false;
+// Invite and reset links look like /#join=CODE. The part after # is never sent to a server.
+let screen = 'login', codeFromLink = '';
+function readLink() {
+  const [, to, code] = location.hash.match(/^#(join|reset)=([0-9A-Za-z-]+)$/) || [];
+  if (!to) return;
+  history.replaceState(null, '', location.pathname);
+  if (store.loggedIn() && !store.status.loggedOut) return toast('You’re already logged in. Log out first to use that link.', null, 'users', 'info');
+  screen = to; codeFromLink = code; render();
+}
+addEventListener('hashchange', readLink);
 
 const TAB_ICONS = { Home: 'house', Bills: 'receipt-text', Money: 'wallet', Savings: 'piggy-bank', Settings: 'settings' };
 const TABS = { Home, Bills, Money, Savings, Settings };
@@ -486,13 +555,13 @@ function monthPicker() {
   draw(Number(month.slice(0, 4)));
   dialog.showModal();
 }
-function go(to) { if (to !== tab) enter = 'fade'; tab = to; render(); scrollTo(0, 0); }
+function go(to) { if (to === 'Settings') loadPeople(); if (to !== tab) enter = 'fade'; tab = to; render(); scrollTo(0, 0); }
 function render() {
   document.body.classList.toggle('in', store.loggedIn() && !store.status.loggedOut);
   if (!store.loggedIn() || store.status.loggedOut) {
-    if (store.loggedIn()) return root.replaceChildren(h('p', { class: 'notice' }, store.status.text), loginScreen(forgot ? 'reset' : 'login'));
+    if (store.loggedIn()) return root.replaceChildren(h('p', { class: 'notice' }, store.status.text), loginScreen(screen));
     if (loadError) return root.replaceChildren(h('main', { class: 'login' }, h('p', { role: 'alert' }, loadError), h('button', { onclick: boot }, 'Try again')));
-    if (ready !== null) root.replaceChildren(loginScreen(!ready ? 'setup' : forgot ? 'reset' : 'login'));
+    if (ready !== null) root.replaceChildren(loginScreen(ready ? screen : 'setup'));
     return;
   }
   // Keep a half-typed amount when a sync redraws the page.
@@ -519,5 +588,5 @@ async function boot() {
 store.onChange(render);
 addEventListener('online', () => store.sync());
 document.addEventListener('visibilitychange', () => { if (!document.hidden) store.sync(); });
-boot();
+boot().then(readLink);
 navigator.serviceWorker?.register('/sw.js').catch(e => console.error(e));

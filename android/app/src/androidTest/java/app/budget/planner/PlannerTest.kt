@@ -32,6 +32,7 @@ class PlannerTest {
 
     @Test fun trackAMonth() {
         app.onNodeWithTag("site").performTextReplacement("http://10.0.2.2:8787")
+        app.onNodeWithTag("name").performTextInput("tester")
         app.onNodeWithTag("password").performTextInput("local-test-only-1")
         app.onNodeWithText("Log in").performClick()
         app.waitUntil(90_000) { app.onAllNodes(hasTestTag("big") and hasText("800.00", substring = true)).fetchSemanticsNodes().isNotEmpty() }

@@ -11,7 +11,7 @@ const post = async (path, body, token) => {
 };
 const rec = (id, type, data) => ({ id, type, updatedAt: Date.now(), deleted: false, data });
 if (process.argv[2] === 'seed') {
-  const { token } = await post('setup', { code: 'local-test-code', salt, key });
+  const { token } = await post('setup', { code: 'local-test-code', name: 'tester', salt, key });
   await post('sync', { since: 0, changes: [
     rec('settings', 'settings', { currency: 'PHP', savingsPlan: 0, goalName: 'Laptop', goalCents: 3000000 }),
     rec('i1', 'income', { name: 'Gift', cents: 100000, date: today(), received: true, salary: false }),
@@ -19,7 +19,7 @@ if (process.argv[2] === 'seed') {
     rec('p1', 'payday', { name: 'Salary', cents: 30000, notify: true, unit: 'week', interval: 1, days: [0, 1, 2, 3, 4, 5, 6], from: today() })
   ] }, token);
 } else {
-  const { token } = await post('login', { key });
+  const { token } = await post('login', { name: 'tester', key });
   const { changes } = await post('sync', { since: 0, changes: [] }, token);
   assert.equal(changes.find(r => r.type === 'expense')?.data.cents, 5000);
   assert.equal(changes.find(r => r.id === `b1:${today().slice(0, 7)}`)?.type, 'payment');

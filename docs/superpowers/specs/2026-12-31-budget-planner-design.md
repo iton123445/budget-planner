@@ -41,3 +41,4 @@ Builder's calls: the salary reminder comes on the day and for two days after, un
 - Tapping the month name opens a year view to jump to any older month.
 - Backup to a file and restore on both; change password on the website; reset it with the setup code (logs out other devices).
 - The website opens without internet and keeps entries in IndexedDB.
+- Separate accounts by invite only. The first account is the owner, who invites, resets passwords and removes people, but the app never shows them anyone's entries. Codes work once: invites for 7 days, resets for 1 day.

@@ -32,6 +32,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -70,30 +71,38 @@ private fun Root() {
 @Composable
 private fun Login(state: State, status: SyncStatus, loggingIn: () -> Unit) {
     var site by rememberSaveable { mutableStateOf(state.site.ifEmpty { BuildConfig.SITE_URL }) }
+    var name by rememberSaveable { mutableStateOf(state.user?.name ?: "") }
     var password by remember { mutableStateOf("") }
+    var removing by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(16.dp, Alignment.CenterVertically)) {
         Image(painterResource(R.drawable.logo), null, Modifier.size(72.dp).background(colorResource(R.color.brand), RoundedCornerShape(18.dp)))
         Text("Budget planner", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Text(if (status.loggedOut) status.text else "Log in with the password you chose on the website. Forgot it? Reset it there.", color = LocalPalette.current.muted)
+        Text(if (status.loggedOut) status.text else "Log in with your username and password from the website. New here? Open your invite link in a browser first.", color = LocalPalette.current.muted)
         OutlinedTextField(site, { site = it }, Modifier.fillMaxWidth().testTag("site"), label = { Text("Website address") }, singleLine = true, shape = RoundedCornerShape(12.dp),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+        OutlinedTextField(name, { name = it.take(30) }, Modifier.fillMaxWidth().testTag("name"), label = { Text("Username") }, singleLine = true, shape = RoundedCornerShape(12.dp),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false))
         OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth().testTag("password"), label = { Text("Password") }, singleLine = true, shape = RoundedCornerShape(12.dp),
             visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
         if (problem.isNotEmpty()) Text(problem, color = MaterialTheme.colorScheme.error)
         Button({
             busy = true; problem = ""; loggingIn()
             scope.launch {
-                try { Store.login(site, password) }
+                try { Store.login(site, name.trim(), password) }
                 catch (e: ApiError) { problem = e.message!! }
                 catch (e: IOException) { problem = "The website could not be reached. Check the address and your connection." }
                 catch (e: IllegalArgumentException) { problem = "That website address doesn\u2019t look right." }
                 busy = false
             }
-        }, Modifier.fillMaxWidth().height(52.dp), enabled = !busy && site.isNotBlank() && password.isNotEmpty()) { Text(if (busy) "Logging in\u2026" else "Log in") }
+        }, Modifier.fillMaxWidth().height(52.dp), enabled = !busy && site.isNotBlank() && name.isNotBlank() && password.isNotEmpty()) { Text(if (busy) "Logging in\u2026" else "Log in") }
+        if (state.token != null) TextButton({ removing = true }, Modifier.fillMaxWidth()) { Text("Remove ${state.user?.name ?: "this account"} from this phone", color = MaterialTheme.colorScheme.error) }
     }
+    if (removing) AlertDialog({ removing = false }, title = { Text("Remove this account from this phone?") },
+        text = { Text(if (state.pending.isEmpty()) "Its entries stay in the account." else "Entries not synced yet (${state.pending.size}) will be lost.") },
+        confirmButton = { TextButton({ removing = false; name = ""; scope.launch { Store.logout() } }) { Text("Remove") } }, dismissButton = { TextButton({ removing = false }) { Text("Cancel") } })
 }
 
 /** GOOD: saved or money in. WARN: deleted or money out. INFO: moved around or undone. */
@@ -262,7 +271,7 @@ private fun Planner(state: State, status: SyncStatus, greet: Boolean, greeted: (
                         "Bills" -> bills(records, m, money, actions)
                         "Money" -> moneyScreen(records, m, money, actions)
                         "Savings" -> savings(records, money, actions)
-                        else -> settings(records, state.pending.size, money, actions) { scope.launch { Store.logout() }; android.widget.Toast.makeText(context, "You\u2019re logged out.", android.widget.Toast.LENGTH_SHORT).show() }
+                        else -> settings(records, state.pending.size, state.user, money, actions) { scope.launch { Store.logout() }; android.widget.Toast.makeText(context, "You\u2019re logged out.", android.widget.Toast.LENGTH_SHORT).show() }
                     }
                 }
             }
@@ -621,7 +630,7 @@ private fun LazyListScope.savings(records: List<Record>, money: Money, actions: 
     }
 }
 
-private fun LazyListScope.settings(records: List<Record>, pending: Int, money: Money, actions: Actions, logout: () -> Unit) {
+private fun LazyListScope.settings(records: List<Record>, pending: Int, user: User?, money: Money, actions: Actions, logout: () -> Unit) {
     item("title") { Title("Salary days", "Add") { actions.open(Form.Payday(null)) } }
     val paydays = records.live("payday")
     if (paydays.isEmpty()) item("empty") { Empty("Add the days you get paid, like every Friday or the 15th and 30th. They\u2019ll show up in your income.") }
@@ -640,7 +649,8 @@ private fun LazyListScope.settings(records: List<Record>, pending: Int, money: M
             Text("Saves every entry to a file. Anyone who has the file can read it, so keep it somewhere private.", color = LocalPalette.current.muted)
             OutlinedButton(actions.backup, Modifier.fillMaxWidth()) { Text("Save a backup") }
             OutlinedButton(actions.restore, Modifier.fillMaxWidth()) { Text("Restore a backup") }
-            Empty("To change your password, open Settings on the website.")
+            if (user != null) Text("Logged in as ${user.name}", fontWeight = FontWeight.Bold)
+            Empty(if (user?.owner == true) "To change your password or invite people, open Settings on the website." else "To change your username or password, open Settings on the website.")
             OutlinedButton({ if (pending > 0) leaving = true else logout() }) { Text("Log out") }
         }
         if (choosing) AlertDialog({ choosing = false }, confirmButton = { TextButton({ choosing = false }) { Text("Cancel") } }, title = { Text("Currency") }, text = {

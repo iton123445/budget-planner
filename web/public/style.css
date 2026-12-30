@@ -24,6 +24,7 @@ main { display: grid; gap: 2rem; }
 main > *, .col > * { min-width: 0; }
 .col { display: grid; gap: 2rem; align-content: start; min-width: 0; }
 .col.tight { gap: .75rem; }
+.people .list li { flex-wrap: wrap; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
 .month { margin-bottom: 1.25rem; } .month > div { display: flex; flex-shrink: 0; }
 .buttons { display: flex; flex-wrap: wrap; gap: .75rem; }

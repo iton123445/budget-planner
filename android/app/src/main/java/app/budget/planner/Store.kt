@@ -19,8 +19,10 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
 @Serializable
+data class User(val id: String, val name: String, val owner: Boolean = false)
+@Serializable
 data class State(
-    val site: String = "", val token: String? = null, val cursor: Long = 0,
+    val site: String = "", val token: String? = null, val user: User? = null, val cursor: Long = 0,
     val records: Map<String, Record> = emptyMap(), val pending: Set<String> = emptySet()
 )
 data class SyncStatus(val text: String = "", val loggedOut: Boolean = false)
@@ -105,21 +107,23 @@ object Store {
     fun syncSoon() { scope.launch { sync() } }
 
     suspend fun sync() = syncing.withLock {
-        if (_state.value.token == null) return@withLock
+        val token = _state.value.token ?: return@withLock
         val result = try {
             do {
                 val before = _state.value
+                if (before.token != token) return@withLock
                 val sent = before.pending.take(500).mapNotNull { before.records[it] }
                 val out = post("sync", buildJsonObject {
                     put("since", before.cursor)
                     put("changes", json.encodeToJsonElement(sent))
                 })
                 val news = json.decodeFromJsonElement<List<Record>>(out.getValue("changes"))
+                val user = out["user"]?.let { json.decodeFromJsonElement<User>(it) }
                 update { s ->
                     if (s.token != before.token) return@update s
                     // An entry edited again while it was being sent stays pending.
                     val pending = s.pending - sent.filter { s.records[it.id]?.updatedAt == it.updatedAt }.map { it.id }.toSet()
-                    s.copy(pending = pending, cursor = out.getValue("cursor").jsonPrimitive.long,
+                    s.copy(user = user ?: s.user, pending = pending, cursor = out.getValue("cursor").jsonPrimitive.long,
                         records = s.records + news.filter { it.id !in pending }.associateBy { it.id })
                 }
             } while (_state.value.token != null && _state.value.pending.isNotEmpty())
@@ -129,21 +133,25 @@ object Store {
         } catch (e: IOException) {
             if (write()) SyncStatus("You\u2019re offline. Entries are saved here and will sync later.") else _status.value
         }
-        // Logged out meanwhile: nothing left to report on.
-        if (_state.value.token != null) _status.value = result
+        // Logged out or switched account meanwhile: nothing left to report on.
+        if (_state.value.token == token) _status.value = result
     }
 
-    suspend fun login(address: String, password: String) = withContext(Dispatchers.IO) {
+    suspend fun login(address: String, name: String, password: String) = withContext(Dispatchers.IO) {
         val typed = address.trim().trimEnd('/')
         val site = if ("://" in typed) typed else "https://$typed"
         require(site.startsWith("https://", true) || site.startsWith("http://", true)) { "Not a website address" }
         val old = _state.value
         if (old.token != null && old.site != site) throw ApiError(0, "Log out before using a different site.")
-        val status = request(site, "status", null, null)
-        val salt = status["salt"]?.jsonPrimitive?.contentOrNull
-            ?: throw ApiError(0, "Set up your planner on the website first, then log in here.")
-        val token = request(site, "login", buildJsonObject { put("key", stretch(password, salt)) }, null).getValue("token").jsonPrimitive.content
-        update { it.copy(site = site, token = token) }
+        val salt = request(site, "salt", buildJsonObject { put("name", name) }, null)["salt"]?.jsonPrimitive?.contentOrNull
+            ?: throw ApiError(0, "That address isn\u2019t a budget planner.")
+        val out = request(site, "login", buildJsonObject { put("name", name); put("key", stretch(password, salt)) }, null)
+        val token = out.getValue("token").jsonPrimitive.content
+        val user = json.decodeFromJsonElement<User>(out.getValue("user"))
+        // Never mix two people's entries on a shared phone.
+        val sameUser = old.token == null || old.user?.id == user.id
+        if (!sameUser && old.pending.isNotEmpty()) throw ApiError(0, "This phone has entries from another account that haven\u2019t synced. Log in to that account first, or remove it below.")
+        update { (if (sameUser) it else State()).copy(site = site, token = token, user = user) }
         _status.value = SyncStatus()
         syncSoon() // In Store's own scope: the login screen and its scope end as soon as there is a token.
     }
