@@ -1,0 +1,17 @@
+# Budget planner
+
+A private planner for one person: income, salary days, bills with reminders, spending and savings. It shows what is really free to spend.
+
+- **Phone:** open [the latest release](../../releases/latest) on Android 8 or newer, download `budget-planner.apk` and open it. Your phone asks once to allow installs from your browser.
+- **Website:** a Cloudflare Worker with a D1 database. Set it up there first, then log in on the phone with the same password.
+
+## Put the website online
+In `web/`: `npm ci`, `npx wrangler login`, `npx wrangler d1 create budget-planner` (put its id in `wrangler.jsonc`),
+`npx wrangler d1 execute budget-planner --remote --file schema.sql`, `npx wrangler deploy`, `npx wrangler secret put SETUP_CODE`.
+
+## Work on it
+- Website: in `web/`, put `SETUP_CODE=...` in `.dev.vars`, run the schema with `--local`, then `npm run dev`. Tests: `npm test`.
+- Phone app: `gradle testDebugUnitTest assembleDebug` in `android/` (Java 17, Android SDK 36).
+- The money rules exist twice, in `web/public/calc.js` and `Calc.kt`. Change both, and add the case to `shared/cases.json`.
+
+Font: Plus Jakarta Sans (OFL). Icons: Lucide (ISC).

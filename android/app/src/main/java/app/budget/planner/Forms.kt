@@ -1,0 +1,230 @@
+package app.budget.planner
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import kotlinx.serialization.json.*
+import java.time.*
+import java.time.format.TextStyle
+import java.util.Locale
+
+sealed interface Form {
+    data class Income(val record: Record?) : Form
+    data class Bill(val record: Record?) : Form
+    data class Expense(val record: Record) : Form
+    data class Payday(val record: Record?) : Form
+    data class Saving(val sign: Int) : Form
+    data object Plan : Form
+}
+const val BAD_AMOUNT = "Enter an amount above zero, like 1,500 or 99.50."
+val WEEK = listOf(1, 2, 3, 4, 5, 6, 0)
+fun weekday(n: Int, style: TextStyle = TextStyle.FULL): String = DayOfWeek.of(if (n == 0) 7 else n).getDisplayName(style, Locale.getDefault())
+private fun plain(cents: Long) = if (cents == 0L) "" else "%d.%02d".format(Locale.ROOT, cents / 100, cents % 100)
+
+fun scheduleText(p: Record): String {
+    val days = if (p.str("unit") == "month") p.ints("days").sorted().map { it.toString() } else WEEK.filter { it in p.ints("days") }.map { weekday(it) }
+    val list = if (days.size < 2) days.joinToString() else days.dropLast(1).joinToString(", ") + " and " + days.last()
+    return if (p.str("unit") == "month") "Every month on day $list" else if (p.num("interval") == 1L) "Every $list" else "Every ${p.num("interval")} weeks on $list"
+}
+
+@Composable
+private fun Field(label: String, value: String, number: Boolean = false, tooLong: Int = 80, onChange: (String) -> Unit) = OutlinedTextField(
+    value, { if (it.length <= tooLong) onChange(it) }, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true, shape = RoundedCornerShape(12.dp),
+    keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Decimal else KeyboardType.Text))
+
+@Composable
+private fun Toggle(label: String, on: Boolean, onChange: (Boolean) -> Unit) = Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+    Text(label, Modifier.weight(1f), fontWeight = FontWeight.Medium)
+    Switch(on, onChange)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DateField(label: String, date: String, onChange: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    OutlinedButton({ open = true }, Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(12.dp)) {
+        Text("$label: ${dayName(date)}, ${date.take(4)}")
+    }
+    if (open) {
+        val picker = rememberDatePickerState(LocalDate.parse(date).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
+        DatePickerDialog({ open = false }, confirmButton = {
+            TextButton({
+                picker.selectedDateMillis?.let { onChange(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate().toString()) }
+                open = false
+            }) { Text("Choose") }
+        }, dismissButton = { TextButton({ open = false }) { Text("Cancel") } }) { DatePicker(picker) }
+    }
+}
+
+/** [save] returns what is wrong, or null when it saved. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Sheet(title: String, close: () -> Unit, save: () -> String?, saveText: String = "Save", delete: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+    var problem by remember { mutableStateOf<String?>(null) }
+    ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp).imePadding(), Arrangement.spacedBy(14.dp)) {
+            Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            content()
+            problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            Button({ problem = save(); if (problem == null) close() }, Modifier.fillMaxWidth().height(52.dp)) { Text(saveText) }
+            if (delete != null) TextButton({ delete(); close() }, Modifier.fillMaxWidth()) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () -> Unit, delete: (Record, String) -> Unit) {
+    when (form) {
+        is Form.Income -> {
+            val r = form.record
+            var name by rememberSaveable { mutableStateOf(r?.str("name") ?: "") }
+            var cents by rememberSaveable { mutableStateOf(plain(r?.cents ?: 0)) }
+            var date by rememberSaveable { mutableStateOf(r?.date ?: startDate) }
+            var received by rememberSaveable { mutableStateOf(r?.flag("received") ?: true) }
+            var salary by rememberSaveable { mutableStateOf(r?.flag("salary") ?: false) }
+            Sheet(if (r == null) "Add income" else "Edit income", close, {
+                val c = parseCents(cents)
+                if (c != null) Store.put("income", r?.id ?: newId(), data = buildJsonObject {
+                    put("name", name.trim().ifEmpty { "Income" }); put("cents", c); put("date", date); put("received", received); put("salary", salary)
+                })
+                if (c == null) BAD_AMOUNT else null
+            }, delete = r?.let { { delete(it, "Deleted ${it.str("name")}.") } }) {
+                Field("Name", name) { name = it }
+                Field("Amount", cents, true) { cents = it }
+                DateField("Date", date) { date = it }
+                Toggle("I\u2019ve received this money", received) { received = it }
+                Toggle("Count as salary", salary) { salary = it }
+            }
+        }
+        is Form.Bill -> {
+            val r = form.record
+            var name by rememberSaveable { mutableStateOf(r?.str("name") ?: "") }
+            var cents by rememberSaveable { mutableStateOf(plain(r?.cents ?: 0)) }
+            var due by rememberSaveable { mutableStateOf(r?.str("due") ?: startDate) }
+            var monthly by rememberSaveable { mutableStateOf(r?.flag("monthly") ?: true) }
+            Sheet(if (r == null) "Add bill" else "Edit bill", close, {
+                val c = parseCents(cents)
+                if (c != null) Store.put("bill", r?.id ?: newId(), data = buildJsonObject {
+                    put("name", name.trim().ifEmpty { "Bill" }); put("cents", c); put("due", due); put("monthly", monthly)
+                })
+                if (c == null) BAD_AMOUNT else null
+            }, delete = r?.let { { delete(it, "Deleted ${it.str("name")}. Past payments stay.") } }) {
+                Field("Name", name) { name = it }
+                Field("Amount", cents, true) { cents = it }
+                DateField(if (r == null) "Due date" else "First due date", due) { due = it }
+                Toggle("Repeats every month", monthly) { monthly = it }
+            }
+        }
+        is Form.Expense -> {
+            val r = form.record
+            var cents by rememberSaveable { mutableStateOf(plain(r.cents)) }
+            var category by rememberSaveable { mutableStateOf(r.str("category")) }
+            var note by rememberSaveable { mutableStateOf(r.str("note")) }
+            var date by rememberSaveable { mutableStateOf(r.date) }
+            Sheet("Edit spending", close, {
+                val c = parseCents(cents)
+                if (c != null) Store.put("expense", r.id, data = buildJsonObject { put("cents", c); put("category", category); put("note", note.trim()); put("date", date) })
+                if (c == null) BAD_AMOUNT else null
+            }, delete = { delete(r, "Spending deleted.") }) {
+                Field("Amount", cents, true) { cents = it }
+                CategoryChips(category) { category = it }
+                Field("Note (optional)", note, tooLong = 200) { note = it }
+                DateField("Date", date) { date = it }
+            }
+        }
+        is Form.Payday -> {
+            val r = form.record
+            var name by rememberSaveable { mutableStateOf(r?.str("name") ?: "Salary") }
+            var cents by rememberSaveable { mutableStateOf(plain(r?.cents ?: 0)) }
+            var unit by rememberSaveable { mutableStateOf(r?.str("unit") ?: "week") }
+            var interval by rememberSaveable { mutableStateOf(r?.num("interval") ?: 1L) }
+            var days by remember { mutableStateOf(r?.ints("days")?.toSet() ?: setOf(5)) }
+            var from by rememberSaveable { mutableStateOf(r?.str("from") ?: today()) }
+            var notify by rememberSaveable { mutableStateOf(r?.flag("notify") ?: true) }
+            Sheet(if (r == null) "Add salary days" else "Edit salary days", close, {
+                val c = parseCents(cents)
+                if (c == null) BAD_AMOUNT else if (days.isEmpty()) "Choose at least one day." else {
+                    // A changed schedule applies from today, so it doesn't invent paydays in the past.
+                    val changed = r != null && (r.str("unit") != unit || r.num("interval") != interval || r.ints("days").toSet() != days)
+                    val start = if (changed && from == r!!.str("from") && from < today()) today() else from
+                    Store.put("payday", r?.id ?: newId(), data = buildJsonObject {
+                        put("name", name.trim().ifEmpty { "Salary" }); put("cents", c); put("notify", notify); put("unit", unit); put("interval", interval)
+                        put("days", JsonArray(days.sorted().map { JsonPrimitive(it) })); put("from", start)
+                    })
+                    null
+                }
+            }, delete = r?.let { { delete(it, "Deleted ${it.str("name")}. Salary you received stays.") } }) {
+                Field("Name", name) { name = it }
+                Field("Amount each time", cents, true) { cents = it }
+                Text("Repeats", fontWeight = FontWeight.SemiBold)
+                Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                    for (n in 1L..4L) FilterChip(unit == "week" && interval == n, { if (unit != "week") days = setOf(5); unit = "week"; interval = n }, { Text(if (n == 1L) "Every week" else "Every $n weeks") })
+                    FilterChip(unit == "month", { if (unit != "month") days = setOf(15, 30); unit = "month"; interval = 1 }, { Text("Every month") })
+                }
+                Text(if (unit == "month") "On these dates" else "On these days", fontWeight = FontWeight.SemiBold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (n in if (unit == "month") (1..31).toList() else WEEK) {
+                        FilterChip(n in days, { days = if (n in days) days - n else days + n }, { Text(if (unit == "month") "$n" else weekday(n, TextStyle.SHORT)) })
+                    }
+                }
+                if (unit == "month") Text("In shorter months, 29 to 31 means the last day.", color = LocalPalette.current.muted)
+                DateField("Starting from", from) { from = it }
+                Toggle("Notify me on my phone", notify) { notify = it }
+            }
+        }
+        is Form.Saving -> {
+            val total = records.live("saving").sumOf { it.cents }
+            val money = Money(records)
+            var cents by rememberSaveable { mutableStateOf("") }
+            var date by rememberSaveable { mutableStateOf(startDate) }
+            val title = if (form.sign > 0) "Move to savings" else "Take from savings"
+            Sheet(title, close, {
+                val c = parseCents(cents)
+                if (c == null) BAD_AMOUNT else if (form.sign < 0 && c > total) "You have ${money(total)} in savings." else {
+                    Store.put("saving", data = buildJsonObject { put("cents", c * form.sign); put("date", date); put("leftover", false) })
+                    null
+                }
+            }, title) {
+                Field("Amount", cents, true) { cents = it }
+                DateField("Date", date) { date = it }
+            }
+        }
+        Form.Plan -> {
+            val s = settingsOf(records)
+            fun start(key: String) = plain(s[key]?.jsonPrimitive?.longOrNull ?: 0)
+            var plan by rememberSaveable { mutableStateOf(start("savingsPlan")) }
+            var goalName by rememberSaveable { mutableStateOf(s["goalName"]?.jsonPrimitive?.contentOrNull ?: "") }
+            var goal by rememberSaveable { mutableStateOf(start("goalCents")) }
+            fun read(t: String) = if (Regex("""\s*(0+(\.0+)?)?\s*""").matches(t)) 0L else parseCents(t)
+            Sheet("Savings plan", close, {
+                val p = read(plan)
+                val g = read(goal)
+                if (p == null || g == null) BAD_AMOUNT else {
+                    Store.put("settings", "settings", data = JsonObject(s + mapOf("savingsPlan" to JsonPrimitive(p), "goalCents" to JsonPrimitive(g), "goalName" to JsonPrimitive(goalName.trim()))))
+                    null
+                }
+            }) {
+                Field("Save each month", plan, true) { plan = it }
+                Field("Saving for", goalName) { goalName = it }
+                Field("Goal amount", goal, true) { goal = it }
+            }
+        }
+    }
+}
+
+fun newId() = java.util.UUID.randomUUID().toString()
+fun settingsOf(records: List<Record>): JsonObject = JsonObject(
+    mapOf("currency" to JsonPrimitive("USD"), "savingsPlan" to JsonPrimitive(0), "goalName" to JsonPrimitive(""), "goalCents" to JsonPrimitive(0)) +
+        (records.live("settings").firstOrNull()?.data ?: emptyMap()))

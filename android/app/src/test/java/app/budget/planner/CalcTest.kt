@@ -1,0 +1,43 @@
+package app.budget.planner
+
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.File
+
+class CalcTest {
+    private val cases = Json.parseToJsonElement(File("../../shared/cases.json").readText()).jsonArray.map { it.jsonObject }
+    private fun JsonObject.text(key: String) = getValue(key).jsonPrimitive.content
+
+    @Test fun sharedCases() {
+        assertTrue(cases.size >= 11)
+        for (c in cases) {
+            val name = c.text("name")
+            val records = c.getValue("records").jsonArray.map { Json.decodeFromJsonElement<Record>(it) }
+            val s = summary(records, c.text("month"))
+            val actual = mapOf("carried" to s.carried, "received" to s.received, "expected" to s.expected, "bills" to s.bills, "unpaid" to s.unpaid,
+                "saved" to s.saved, "reserve" to s.reserve, "spent" to s.spent, "free" to s.free, "leftover" to s.leftover, "savingsTotal" to s.savingsTotal)
+            assertEquals(name, c.getValue("summary").jsonObject.mapValues { it.value.jsonPrimitive.long }, actual)
+            val now = c.text("today")
+            assertEquals(name, c.getValue("reminders").jsonArray.map { it.jsonObject }.map { Triple(it.text("name"), it.text("due"), it.getValue("days").jsonPrimitive.int) },
+                reminders(records, now).map { (d, days) -> Triple(d.name, d.due, days) })
+            assertEquals(name, (c["prompt"] as? JsonObject)?.let { Leftover(it.text("month"), it.getValue("cents").jsonPrimitive.long) }, leftoverPrompt(records, now))
+            val salary = c["salary"]?.jsonObject ?: continue
+            assertEquals(name, Salary(salary.getValue("received").jsonPrimitive.long, salary.getValue("expected").jsonPrimitive.long, salary.getValue("count").jsonPrimitive.int),
+                salaryFor(records, c.text("month")))
+            assertEquals(name, c.getValue("due").jsonArray.map { it.jsonPrimitive.content }, dueIncome(records, now).map { it.date })
+            assertEquals(name, c.getValue("paydays").jsonArray.map { it.jsonObject.text("date") }, paydayReminders(records, now).map { it.date })
+        }
+    }
+
+    @Test fun amounts() {
+        assertEquals(150050L, parseCents("1,500.50"))
+        assertEquals(10L, parseCents("0.1"))
+        assertEquals(2000L, parseCents(" 20 "))
+        for (bad in listOf("", "0", "-5", "1.234", "abc", "1e5", "99999999999")) assertNull(bad, parseCents(bad))
+    }
+
+    // Expected value made with Node's crypto, so the phone and the website accept the same password.
+    @Test fun passwordMatchesWebsite() = assertEquals("4f329475c2790635ec48991d799afc41ac5807010573a6da5fefc28221106488",
+        stretch("p\u00e4ssword-\u00f1-123", "00112233445566778899aabbccddeeff"))
+}

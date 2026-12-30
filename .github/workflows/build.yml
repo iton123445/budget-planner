@@ -1,0 +1,89 @@
+name: Build
+on:
+  push: { branches: [main] }
+permissions: { contents: read }
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: web } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm, cache-dependency-path: web/package-lock.json }
+      - run: npm ci
+      - run: npm test
+
+  apk:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: android } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: 8.14.3 }
+      - name: Test and build the installable app
+        env:
+          SITE_URL: ${{ vars.SITE_URL }}
+          KEYSTORE: ${{ secrets.KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEYSTORE_FILE: ${{ runner.temp }}/budget.p12
+        run: |
+          test -n "$KEYSTORE" || { echo "The KEYSTORE secret is missing"; exit 1; }
+          echo "$KEYSTORE" | base64 -d > "$KEYSTORE_FILE"
+          gradle testDebugUnitTest assembleRelease
+          rm "$KEYSTORE_FILE"
+          cp app/build/outputs/apk/release/app-release.apk budget-planner.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: apk, path: android/budget-planner.apk }
+
+  phone-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm, cache-dependency-path: web/package-lock.json }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: 8.14.3 }
+      - name: Start a local copy of the server
+        working-directory: web
+        run: |
+          npm ci
+          echo "SETUP_CODE=local-test-code" > .dev.vars
+          npx wrangler d1 execute budget-planner --local --file schema.sql
+          nohup npx wrangler dev --port 8787 > server.log 2>&1 &
+          timeout 60 sh -c 'until curl -sf http://127.0.0.1:8787/api/status; do sleep 1; done'
+          node test/e2e.mjs seed
+      - name: Allow the emulator to run fast
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          working-directory: android
+          script: gradle connectedDebugAndroidTest
+      - run: node web/test/e2e.mjs check
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phone-screens
+          path: |
+            android/app/build/outputs/connected_android_test_additional_output
+            android/app/build/reports/androidTests
+            web/server.log
+
+  release:
+    needs: [web, apk, phone-test]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: apk }
+      - env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+        run: gh release create "v1.0.${{ github.run_number }}" budget-planner.apk --target "$GITHUB_SHA" --title "Budget planner 1.0.${{ github.run_number }}" --notes "Download budget-planner.apk on your phone and open it to install."

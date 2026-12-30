@@ -1,0 +1,60 @@
+package app.budget.planner
+
+import android.Manifest
+import android.app.*
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.work.*
+import java.time.Duration
+import java.time.LocalDateTime
+import java.util.concurrent.TimeUnit
+
+private const val CHANNEL = "reminders"
+
+class App : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        Store.init(this)
+        getSystemService(NotificationManager::class.java)
+            .createNotificationChannel(NotificationChannel(CHANNEL, "Bills and salary days", NotificationManager.IMPORTANCE_DEFAULT))
+        val now = LocalDateTime.now()
+        val nine = now.toLocalDate().atTime(9, 0).let { if (it.isAfter(now)) it else it.plusDays(1) }
+        val daily = PeriodicWorkRequestBuilder<ReminderWorker>(1, TimeUnit.DAYS).setInitialDelay(Duration.between(now, nine)).build()
+        WorkManager.getInstance(this).enqueueUniquePeriodicWork("reminders", ExistingPeriodicWorkPolicy.KEEP, daily)
+    }
+}
+
+class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        // A failed sync is fine: reminders also work from what the phone already knows.
+        Store.sync()
+        if (Store.state.value.token != null) notify(applicationContext, Store.state.value.records.values.toList(), today())
+        return Result.success()
+    }
+
+    private fun notify(context: Context, records: List<Record>, now: String) {
+        if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        val money = Money(records)
+        for ((due, days) in reminders(records, now)) {
+            val whenText = when {
+                days < 0 -> "is overdue by ${plural(-days, "day")}"
+                days == 0 -> "is due today"
+                days == 1 -> "is due tomorrow"
+                else -> "is due in $days days"
+            }
+            show(context, "${due.billId}:${due.month}", "${due.name} $whenText", "${money(due.cents)}. Tap to mark it as paid.")
+        }
+        for (r in paydayReminders(records, now)) {
+            show(context, r.id, if (r.date == now) "It\u2019s salary day" else "Did your salary arrive?", "${r.str("name")}: ${money(r.cents)}. Tap when you\u2019ve received it.")
+        }
+    }
+
+    private fun show(context: Context, tag: String, title: String, text: String) {
+        val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE)
+        context.getSystemService(NotificationManager::class.java).notify(tag, 1,
+            Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_wallet).setColor(context.getColor(R.color.brand))
+                .setContentTitle(title).setContentText(text).setContentIntent(open).setAutoCancel(true).build())
+    }
+}
