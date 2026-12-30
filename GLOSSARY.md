@@ -7,3 +7,5 @@
 - **Bill due**: one month's instance of a bill. It is unpaid, paid or overdue.
 - **Leftover**: at the end of a month, money on hand minus unpaid bills. It is moved to savings or carried over.
 - **Savings plan**: the amount to set aside each month. **Savings goal**: the total to reach.
+- **Salary days**: a schedule that adds expected income by itself, on chosen weekdays every 1 to 4 weeks or on chosen dates each month. It counts once marked received.
+- **Salary**: income marked as salary, totalled for each month. Other income is not in that total.

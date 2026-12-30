@@ -30,3 +30,10 @@
 
 ## Tested at
 Shared calculation cases (web and Kotlin), the HTTP API (login, sync), and the site in a browser.
+
+## Added by the owner on 2026-12-31
+- Modern look; green for money in, red for money out or overdue, amber for low; animations and Undo.
+- Salary days in Settings: any weekdays or dates, each with an amount and a phone reminder. Shown under Income as expected.
+- Total salary per month, with the last six months.
+
+Builder's calls: the salary reminder comes on the day and for two days after, until marked received. Record type `payday` `{name,cents,notify,unit,interval,days,from}`; its income ids are `paydayId:date`.

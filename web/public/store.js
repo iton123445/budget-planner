@@ -39,6 +39,8 @@ export function sync() {
   return running;
 }
 async function run() {
+  const before = status.text;
+  let news = false;
   try {
     do {
       const sent = state.pending.slice(0, 500).map(id => state.records[id]);
@@ -46,7 +48,12 @@ async function run() {
       // An entry edited again while it was being sent stays pending.
       const done = new Set(sent.filter(r => state.records[r.id] === r || state.records[r.id]?.updatedAt === r.updatedAt).map(r => r.id));
       state.pending = state.pending.filter(id => !done.has(id));
-      for (const r of out.changes) if (!state.pending.includes(r.id)) state.records[r.id] = r;
+      for (const r of out.changes) {
+        if (state.pending.includes(r.id)) continue;
+        const old = state.records[r.id];
+        news ||= !old || old.deleted !== r.deleted || JSON.stringify(old.data) !== JSON.stringify(r.data);
+        state.records[r.id] = r;
+      }
       state.cursor = out.cursor;
       save();
     } while (state.pending.length);
@@ -56,7 +63,8 @@ async function run() {
     status.text = e.status === 401 ? 'Please log in again to sync. Your entries are safe on this device.'
       : e.status ? e.message : 'You’re offline. Entries are saved here and will sync later.';
   }
-  changed();
+  // Redrawing only for real news keeps animations and focus intact.
+  if (news || status.text !== before) changed();
 }
 
 async function stretch(password, salt) {

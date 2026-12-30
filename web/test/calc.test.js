@@ -1,13 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { summary, reminders, leftoverPrompt, parseCents } from '../public/calc.js';
+import { summary, reminders, leftoverPrompt, parseCents, paydayReminders, dueIncome, salaryFor } from '../public/calc.js';
 
 const cases = JSON.parse(readFileSync(new URL('../../shared/cases.json', import.meta.url)));
 for (const c of cases) test(c.name, () => {
   assert.deepEqual(summary(c.records, c.month), c.summary);
   assert.deepEqual(reminders(c.records, c.today).map(({ name, due, days }) => ({ name, due, days })), c.reminders);
   assert.deepEqual(leftoverPrompt(c.records, c.today), c.prompt);
+  if (!c.salary) return;
+  assert.deepEqual(paydayReminders(c.records, c.today).map(r => ({ name: r.data.name, date: r.data.date })), c.paydays);
+  assert.deepEqual(dueIncome(c.records, c.today).map(r => r.data.date), c.due);
+  assert.deepEqual(salaryFor(c.records, c.month), c.salary);
 });
 
 test('amounts are read as whole cents', () => {

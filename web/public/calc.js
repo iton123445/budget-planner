@@ -55,6 +55,49 @@ export function billsFor(records, month) {
   return dues.sort((a, b) => (a.paidOn ? 1 : 0) - (b.paidOn ? 1 : 0) || (a.due || '').localeCompare(b.due || ''));
 }
 
+/** Dates a salary schedule falls on, from `start` to `end`. Weeks start on Monday and count from the schedule's first week. */
+function paydayDates(p, start, end) {
+  const out = new Set(), first = p.from > start ? p.from : start;
+  if (p.unit === 'month') {
+    for (let m = monthOf(first); m <= monthOf(end); m = addMonths(m, 1)) {
+      for (const day of p.days) { const d = `${m}-${pad(day)}`, last = lastDay(m); out.add(d > last ? last : d); }
+    }
+  } else {
+    const number = d => Date.parse(d) / 86400000, week = n => Math.floor((n + 3) / 7), base = week(number(p.from));
+    for (let n = number(first); n <= number(end); n++) {
+      const d = new Date(n * 86400000);
+      if (p.days.includes(d.getUTCDay()) && (week(n) - base) % p.interval === 0) out.add(d.toISOString().slice(0, 10));
+    }
+  }
+  return [...out].filter(d => d >= first && d <= end).sort();
+}
+
+/** A month's income, including salary days not recorded yet. Those have no `updatedAt`. A deleted one stays skipped. */
+export function incomeFor(records, month) {
+  const known = new Set(records.filter(r => r.type === 'income').map(r => r.id));
+  const planned = live(records, 'payday').flatMap(p => paydayDates(p.data, `${month}-01`, lastDay(month)).map(date => (
+    { id: `${p.id}:${date}`, type: 'income', data: { name: p.data.name, cents: p.data.cents, date, received: false, salary: true } })));
+  return [...live(records, 'income').filter(r => monthOf(r.data.date) === month), ...planned.filter(r => !known.has(r.id))]
+    .sort((a, b) => a.data.date.localeCompare(b.data.date));
+}
+
+/** Income that should have arrived by now, this month or last, but isn't marked received. */
+export function dueIncome(records, now) {
+  const month = monthOf(now);
+  return [...incomeFor(records, addMonths(month, -1)), ...incomeFor(records, month)].filter(r => !r.data.received && r.data.date <= now);
+}
+
+/** Salary to notify about: on the day and for two days after, until it is marked received. */
+export function paydayReminders(records, now) {
+  const on = live(records, 'payday').filter(p => p.data.notify);
+  return dueIncome(records, now).filter(r => daysBetween(r.data.date, now) <= 2 && on.some(p => r.id.startsWith(p.id + ':')));
+}
+
+export function salaryFor(records, month) {
+  const list = incomeFor(records, month).filter(r => r.data.salary);
+  return { received: sum(list, d => d.received ? d.cents : 0), expected: sum(list, d => d.received ? 0 : d.cents), count: list.length };
+}
+
 export function summary(records, month) {
   const end = lastDay(month);
   const start = `${month}-01`;
@@ -67,7 +110,7 @@ export function summary(records, month) {
   const before = d => d < start;
 
   const received = sum(income, d => d.received && inMonth(d.date) ? d.cents : 0);
-  const expected = sum(income, d => !d.received && inMonth(d.date) ? d.cents : 0);
+  const expected = sum(incomeFor(records, month), d => d.received ? 0 : d.cents);
   const paid = sum(payments, d => inMonth(d.paidOn) ? d.cents : 0);
   const spent = sum(expenses, d => inMonth(d.date) ? d.cents : 0);
   const saved = sum(savings, d => inMonth(d.date) ? d.cents : 0);

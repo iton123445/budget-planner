@@ -1,4 +1,4 @@
-const TYPES = new Set(['income', 'bill', 'payment', 'expense', 'saving', 'settings', 'rollover']);
+const TYPES = new Set(['income', 'bill', 'payment', 'expense', 'saving', 'settings', 'rollover', 'payday']);
 const SESSION_MS = 180 * 86400000, WINDOW_MS = 15 * 60000, MAX_TRIES = 10;
 
 const json = (body, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
