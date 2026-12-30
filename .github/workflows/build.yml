@@ -24,7 +24,6 @@ jobs:
         with: { gradle-version: 8.14.3 }
       - name: Test and build the installable app
         env:
-          SITE_URL: ${{ vars.SITE_URL }}
           KEYSTORE: ${{ secrets.KEYSTORE }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEYSTORE_FILE: ${{ runner.temp }}/budget.p12

@@ -4,6 +4,6 @@
   "compatibility_date": "2026-12-01",
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
   "d1_databases": [
-    { "binding": "DB", "database_name": "budget-planner", "database_id": "00000000-0000-0000-0000-000000000000" }
+    { "binding": "DB", "database_name": "budget-planner", "database_id": "5756b3ce-7300-4750-a1d4-e71e7ee5a578" }
   ]
 }
