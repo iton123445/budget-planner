@@ -22,6 +22,7 @@ class CalcTest {
             assertEquals(name, c.getValue("reminders").jsonArray.map { it.jsonObject }.map { Triple(it.text("name"), it.text("due"), it.getValue("days").jsonPrimitive.int) },
                 reminders(records, now).map { (d, days) -> Triple(d.name, d.due, days) })
             assertEquals(name, (c["prompt"] as? JsonObject)?.let { Leftover(it.text("month"), it.getValue("cents").jsonPrimitive.long) }, leftoverPrompt(records, now))
+            c["upcoming"]?.let { list -> assertEquals(name, list.jsonArray.map { it.jsonPrimitive.content }, upcomingBills(records, c.text("month")).map { it.due }) }
             val salary = c["salary"]?.jsonObject ?: continue
             assertEquals(name, Salary(salary.getValue("received").jsonPrimitive.long, salary.getValue("expected").jsonPrimitive.long, salary.getValue("count").jsonPrimitive.int),
                 salaryFor(records, c.text("month")))

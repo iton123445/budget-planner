@@ -51,13 +51,17 @@ private fun Toggle(label: String, on: Boolean, onChange: (Boolean) -> Unit) = Ro
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DateField(label: String, date: String, onChange: (String) -> Unit) {
+private fun DateField(label: String, date: String, pastOnly: Boolean = false, onChange: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     OutlinedButton({ open = true }, Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(12.dp)) {
         Text("$label: ${dayName(date)}, ${date.take(4)}")
     }
     if (open) {
-        val picker = rememberDatePickerState(LocalDate.parse(date).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
+        val picker = rememberDatePickerState(LocalDate.parse(date).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(), selectableDates = object : SelectableDates {
+            private val last = LocalDate.now()
+            override fun isSelectableDate(utcTimeMillis: Long) = !pastOnly || !Instant.ofEpochMilli(utcTimeMillis).atZone(ZoneOffset.UTC).toLocalDate().isAfter(last)
+            override fun isSelectableYear(year: Int) = !pastOnly || year <= last.year
+        })
         DatePickerDialog({ open = false }, confirmButton = {
             TextButton({
                 picker.selectedDateMillis?.let { onChange(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate().toString()) }
@@ -96,14 +100,15 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
             var salary by rememberSaveable { mutableStateOf(r?.flag("salary") ?: false) }
             Sheet(if (r == null) "Add income" else "Edit income", close, {
                 val c = parseCents(cents)
-                if (c != null) Store.put("income", r?.id ?: newId(), data = buildJsonObject {
+                val early = received && date > today()
+                if (c != null && !early) Store.put("income", r?.id ?: newId(), data = buildJsonObject {
                     put("name", name.trim().ifEmpty { "Income" }); put("cents", c); put("date", date); put("received", received); put("salary", salary)
                 })
-                if (c == null) BAD_AMOUNT else null
+                if (c == null) BAD_AMOUNT else if (early) "Money you\u2019ve received can\u2019t have a future date. Change the date, or turn off \u201creceived\u201d." else null
             }, delete = r?.let { { delete(it, "Deleted ${it.str("name")}.") } }) {
                 Field("Name", name) { name = it }
                 Field("Amount", cents, true) { cents = it }
-                DateField("Date", date) { date = it }
+                DateField("Date", date, received) { date = it }
                 Toggle("I\u2019ve received this money", received) { received = it }
                 Toggle("Count as salary", salary) { salary = it }
             }
@@ -141,7 +146,7 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
                 Field("Amount", cents, true) { cents = it }
                 CategoryChips(category) { category = it }
                 Field("Note (optional)", note, tooLong = 200) { note = it }
-                DateField("Date", date) { date = it }
+                DateField("Date", date, true) { date = it }
             }
         }
         is Form.Payday -> {
@@ -198,7 +203,7 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
                 }
             }, title) {
                 Field("Amount", cents, true) { cents = it }
-                DateField("Date", date) { date = it }
+                DateField("Date", date, true) { date = it }
             }
         }
         Form.Plan -> {

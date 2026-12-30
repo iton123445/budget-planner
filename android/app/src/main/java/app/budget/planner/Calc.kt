@@ -107,6 +107,17 @@ fun salaryFor(records: List<Record>, month: String): Salary {
     return Salary(list.filter { it.flag("received") }.sumOf { it.cents }, list.filter { !it.flag("received") }.sumOf { it.cents }, list.size)
 }
 
+/** The next unpaid date after [month] for each bill. */
+fun upcomingBills(records: List<Record>, month: String): List<Due> {
+    val next = addMonths(month, 1)
+    return records.live("bill").flatMap { b ->
+        val first = monthOf(b.str("due"))
+        val m = maxOf(first, next)
+        if (!b.flag("monthly") && first <= month) emptyList()
+        else duesUntil(records.live("payment") + b, m).filter { it.month == m && it.paidOn == null }
+    }.sortedBy { it.due }
+}
+
 fun summary(records: List<Record>, month: String): Summary {
     val end = lastDay(month)
     val income = records.live("income").filter { it.flag("received") }

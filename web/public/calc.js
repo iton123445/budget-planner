@@ -98,6 +98,16 @@ export function salaryFor(records, month) {
   return { received: sum(list, d => d.received ? d.cents : 0), expected: sum(list, d => d.received ? 0 : d.cents), count: list.length };
 }
 
+/** The next unpaid date after `month` for each bill. */
+export function upcomingBills(records, month) {
+  const next = addMonths(month, 1);
+  return live(records, 'bill').flatMap(b => {
+    const first = monthOf(b.data.due), m = first > next ? first : next;
+    if (!b.data.monthly && first <= month) return [];
+    return duesUntil([b, ...live(records, 'payment')], m).filter(d => d.month === m && !d.paidOn);
+  }).sort((a, b) => a.due.localeCompare(b.due));
+}
+
 export function summary(records, month) {
   const end = lastDay(month);
   const start = `${month}-01`;

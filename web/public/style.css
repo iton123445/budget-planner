@@ -66,6 +66,11 @@ button.key:hover { background: var(--panel); }
 .dot { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
 .chips.dates { display: grid !important; grid-template-columns: repeat(7, 1fr); } .chips.dates .chip { justify-content: center; padding: 0; } .chips.dates p { grid-column: 1 / -1; }
 .chips { display: flex; flex-wrap: wrap; gap: .5rem; border: 0; margin: 0; padding: 0; min-width: 0; } .chips legend { font-weight: 600; margin-bottom: .5rem; padding: 0; }
+.pick { background: none; padding: 0; font-weight: inherit; letter-spacing: inherit; border-radius: 8px; } .pick .icon { transform: rotate(90deg); color: var(--accent); }
+.picker { display: grid; gap: 1.25rem; } .months { display: grid; grid-template-columns: repeat(4, 1fr); gap: .5rem; }
+.months button { flex-direction: column; gap: .25rem; min-height: 60px; padding: 0; border-radius: 14px; background: var(--bg); }
+.months [aria-current] { background: var(--ink); color: var(--bg); }
+.mark { width: 6px; height: 6px; border-radius: 3px; background: var(--free); } .mark.off { background: none; }
 .chart { display: grid; grid-template-columns: repeat(6, 1fr); gap: .5rem; }
 .chart button { flex-direction: column; background: none; padding: 0; min-width: 0; font-size: .8125rem; font-weight: 500; border-radius: 10px; }
 .chart button[aria-current] { font-weight: 750; }

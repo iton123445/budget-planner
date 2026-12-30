@@ -22,6 +22,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -29,6 +30,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -114,6 +116,7 @@ private fun Planner(state: State, status: SyncStatus) {
     var tab by rememberSaveable { mutableStateOf("Home") }
     var month by rememberSaveable { mutableStateOf(monthOf(today())) }
     var form by remember { mutableStateOf<Form?>(null) }
+    var picking by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val actions = remember {
@@ -135,9 +138,12 @@ private fun Planner(state: State, status: SyncStatus) {
     }) { inside ->
         Column(Modifier.padding(inside).fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(monthName(month), Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Row(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Choose another month") { picking = true }.heightIn(min = 48.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                    Text(monthName(month), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.size(22.dp).rotate(90f), tint = LocalPalette.current.accent)
+                }
                 IconButton({ month = addMonths(month, -1) }) { Icon(painterResource(R.drawable.ic_chevron_left), "Previous month") }
-                IconButton({ month = addMonths(month, 1) }) { Icon(painterResource(R.drawable.ic_chevron_right), "Next month") }
+                IconButton({ month = addMonths(month, 1) }, enabled = month < monthOf(today())) { Icon(painterResource(R.drawable.ic_chevron_right), "Next month") }
             }
             if (status.text.isNotEmpty()) Text(status.text, Modifier.padding(horizontal = 20.dp, vertical = 4.dp), color = LocalPalette.current.muted)
             AnimatedContent(tab to month, Modifier.fillMaxSize(), transitionSpec = {
@@ -157,8 +163,42 @@ private fun Planner(state: State, status: SyncStatus) {
             }
         }
     }
+    if (picking) MonthPicker(records, month, { picking = false }) { month = it; picking = false }
     val start = if (month == monthOf(today())) today() else "$month-01"
     form?.let { f -> key(f) { FormSheet(f, records, start, { form = null }, actions::delete) } }
+}
+
+/** All twelve months of a year. Months that haven't started can't be opened. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MonthPicker(records: List<Record>, month: String, close: () -> Unit, choose: (String) -> Unit) {
+    val p = LocalPalette.current
+    val now = monthOf(today())
+    var year by remember { mutableIntStateOf(month.take(4).toInt()) }
+    val used = remember(records) { records.filter { !it.deleted }.map { it.date.ifEmpty { it.str("paidOn") } }.filter { it.isNotEmpty() }.map(::monthOf).toSet() }
+    ModalBottomSheet(close) {
+        Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp), Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton({ year-- }, enabled = year > 2000) { Icon(painterResource(R.drawable.ic_chevron_left), "Previous year") }
+                Text("$year", Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                IconButton({ year++ }, enabled = year < now.take(4).toInt()) { Icon(painterResource(R.drawable.ic_chevron_right), "Next year") }
+            }
+            for (row in (1..12).chunked(4)) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (n in row) {
+                    val m = "%04d-%02d".format(java.util.Locale.ROOT, year, n)
+                    val chosen = m == month
+                    Button({ choose(m) }, Modifier.weight(1f).height(60.dp).semantics { contentDescription = monthName(m) + if (m in used) ", has entries" else "" }, enabled = m <= now,
+                        shape = RoundedCornerShape(14.dp), contentPadding = PaddingValues(0.dp), colors = ButtonDefaults.buttonColors(if (chosen) p.ink else p.bg, if (chosen) p.bg else p.ink)) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(shortMonth(m))
+                            Box(Modifier.padding(top = 4.dp).size(6.dp).background(if (m in used) p.free else Color.Transparent, RoundedCornerShape(3.dp)))
+                        }
+                    }
+                }
+            }
+            Button({ choose(now) }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("This month") }
+        }
+    }
 }
 
 /* ---------- pieces ---------- */
@@ -206,9 +246,9 @@ private fun Entry(modifier: Modifier, tile: @Composable () -> Unit, title: Strin
 }
 
 @Composable
-private fun SmallButton(text: String, description: String, good: Boolean = true, onClick: () -> Unit) {
+private fun SmallButton(text: String, description: String, good: Boolean = true, enabled: Boolean = true, onClick: () -> Unit) {
     val p = LocalPalette.current
-    Button(onClick, Modifier.semantics { contentDescription = description }, contentPadding = PaddingValues(horizontal = 16.dp),
+    Button(onClick, Modifier.semantics { contentDescription = description }, enabled, contentPadding = PaddingValues(horizontal = 16.dp),
         colors = ButtonDefaults.buttonColors(if (good) p.goodBg else p.line, if (good) p.good else p.ink)) { Text(text) }
 }
 
@@ -374,6 +414,9 @@ private fun LazyListScope.bills(records: List<Record>, month: String, money: Mon
     if (list.isEmpty()) item("empty") { Empty("No bills this month. Add rent, internet or anything with a due date.") }
     items(list, { "${it.billId}:${it.month}" }) { BillEntry(it, records, money, actions, Modifier.animateItem()) }
     if (list.isNotEmpty()) item("total") { Empty("${money(s.unpaid)} still to pay out of ${money(s.bills)}.") }
+    val next = if (month == monthOf(today())) upcomingBills(records, month) else emptyList()
+    if (next.isNotEmpty()) item("next-title") { Title("Coming up") }
+    items(next, { "next-${it.billId}:${it.month}" }) { BillEntry(it, records, money, actions, Modifier.animateItem()) }
 }
 
 private fun LazyListScope.moneyScreen(records: List<Record>, month: String, money: Money, actions: Actions) {
@@ -398,7 +441,7 @@ private fun LazyListScope.moneyScreen(records: List<Record>, month: String, mone
         val got = r.flag("received")
         Entry(Modifier.animateItem(), { IconTile(R.drawable.ic_arrow_down_left, got) }, r.str("name"), (if (got) "Received " else "Expected ") + dayName(r.date),
             if (got) money.signed(r.cents) else money(r.cents), if (got) p.good else p.muted, onClick = { actions.open(Form.Income(r)) },
-            button = if (got) null else ({ SmallButton("Received", "Received ${r.str("name")}") { actions.receive(r, money) } }))
+            button = if (got) null else ({ SmallButton("Received", "Received ${r.str("name")}", enabled = r.date <= today()) { actions.receive(r, money) } }))
     }
     if (spent.isNotEmpty()) {
         item("by-title") { Title("Spending by category") }

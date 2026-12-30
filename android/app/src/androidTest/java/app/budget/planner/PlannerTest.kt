@@ -58,6 +58,11 @@ class PlannerTest {
             app.waitForIdle()
             picture(tab.lowercase())
         }
+        app.onNodeWithContentDescription("Next month").assertIsNotEnabled()
+        app.onNodeWithText(monthName(monthOf(today()))).performClick()
+        waitFor(hasText("This month"))
+        picture("months")
+        app.onNodeWithText("This month").performClick()
         app.onNodeWithText("Every", substring = true).performClick()
         waitFor(hasText("Edit salary days"))
         picture("salary-days")
