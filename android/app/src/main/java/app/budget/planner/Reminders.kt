@@ -54,7 +54,7 @@ class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWork
     private fun show(context: Context, tag: String, title: String, text: String) {
         val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE)
         context.getSystemService(NotificationManager::class.java).notify(tag, 1,
-            Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_wallet).setColor(context.getColor(R.color.brand))
+            Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_notification).setColor(context.getColor(R.color.brand))
                 .setContentTitle(title).setContentText(text).setContentIntent(open).setAutoCancel(true).build())
     }
 }

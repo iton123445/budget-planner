@@ -107,6 +107,7 @@ button.key:hover { background: var(--panel); }
 .goal span { display: block; height: 100%; border-radius: 7px; background: var(--savings); }
 
 nav { position: fixed; inset: auto 0 0; z-index: 1; background: var(--panel); border-top: 1px solid var(--line); display: flex; justify-content: space-around; padding: .375rem .25rem calc(.375rem + env(safe-area-inset-bottom)); }
+.brand { display: none; width: 48px; height: 48px; margin: 0 auto .75rem; }
 nav button { flex: 1; flex-direction: column; gap: .125rem; min-height: 54px; padding: 0; background: none; color: var(--muted); font-size: .75rem; }
 nav button .icon { width: 52px; height: 28px; padding: 3px 0; border-radius: 999px; }
 nav button[aria-current] { color: var(--ink); } nav button[aria-current] .icon { background: var(--hero); color: var(--accent); }
@@ -122,7 +123,7 @@ dialog::backdrop { background: rgb(10 14 28 / .55); }
 @media (min-width: 60rem) {
   body.in #app { padding: 2.5rem 2.5rem 3rem 8.5rem; max-width: 78rem; }
   nav { inset: 0 auto 0 0; width: 6rem; flex-direction: column; justify-content: flex-start; gap: .75rem; padding: 2rem .5rem; border-top: 0; border-right: 1px solid var(--line); }
-  nav button { flex: 0 0 64px; }
+  nav button { flex: 0 0 64px; } .brand { display: block; }
   main.two { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 3rem; align-items: start; }
   .hero { padding: 2rem; } #toast { bottom: 2rem; }
   main.one { max-width: 44rem; }
@@ -141,6 +142,6 @@ main.fade { animation: appear .2s; } main.next { animation: from-right .25s ease
 @keyframes flash { from { background: var(--good-bg); } }
 @keyframes pop { from { transform: scale(.6); } }
 @media (min-width: 76rem) { .legend { grid-template-columns: repeat(4, 1fr); } }
-@media (max-width: 26rem) { h1 { font-size: 1.25rem; } .payday .row { flex-wrap: wrap; } .payday .what { flex-basis: 100%; } .payday .row .main { flex: 1; } .hero { padding: 1.25rem; } }
+@media (max-width: 26rem) { h1 { font-size: 1.1875rem; } .month { gap: .25rem; } .month .round { width: 44px; } .pick { gap: .25rem; } .payday .row { flex-wrap: wrap; } .payday .what { flex-basis: 100%; } .payday .row .main { flex: 1; } .hero { padding: 1.25rem; } }
 @media (max-width: 59.99rem) and (max-height: 30rem) { nav { padding: 0 .25rem env(safe-area-inset-bottom); } nav button { flex-direction: row; min-height: 44px; } nav button .icon { width: 36px; height: 26px; } #app { padding-bottom: 5rem; } }
 .calm *, .calm ::backdrop { transition: none !important; animation: none !important; }

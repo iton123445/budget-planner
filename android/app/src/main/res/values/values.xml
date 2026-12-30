@@ -1,5 +1,5 @@
 <resources>
     <string name="app_name">Budget planner</string>
-    <color name="brand">#17A566</color>
+    <color name="brand">#10382B</color>
     <style name="Theme.Budget" parent="android:Theme.Material.Light.NoActionBar" />
 </resources>

@@ -475,7 +475,7 @@ function render() {
     h('header', { class: 'row month' }, h('h1', {}, h('button', { class: 'pick', 'aria-label': `${monthName(month)}. Choose another month`, onclick: monthPicker }, monthName(month), icon('chevron-right'))), h('div', {}, h('button', { class: 'round', 'aria-label': 'Previous month', onclick: move(-1) }, icon('chevron-left')), h('button', { class: 'round', 'aria-label': 'Next month', disabled: month >= monthOf(today()), onclick: move(1) }, icon('chevron-right')))),
     store.status.text && h('p', { class: 'muted month', role: 'status' }, store.status.text),
     h('main', { class: `${tab === 'Home' ? 'two' : 'one'} ${enter}` }, TABS[tab](store.records()).filter(Boolean)),
-    h('nav', { 'aria-label': 'Sections' }, Object.keys(TABS).map(t => h('button', { 'aria-current': t === tab ? 'page' : null, onclick: () => go(t) }, icon(TAB_ICONS[t]), t)))].filter(Boolean));
+    h('nav', { 'aria-label': 'Sections' }, h('img', { class: 'brand', src: '/icon.svg', alt: 'Budget planner' }), Object.keys(TABS).map(t => h('button', { 'aria-current': t === tab ? 'page' : null, onclick: () => go(t) }, icon(TAB_ICONS[t]), t)))].filter(Boolean));
   enter = '';
   const next = root.querySelector('.quick')?.elements;
   if (keep?.[0] && next) { next.cents.value = keep[0]; next.category.value = keep[1]; next.cents.focus(); }
