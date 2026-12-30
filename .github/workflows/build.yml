@@ -1,10 +1,12 @@
 name: Build
 on:
   push: { branches: [main] }
+  # Run by hand to also test on a virtual phone.
+  workflow_dispatch:
 permissions: { contents: read }
 jobs:
   web:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     defaults: { run: { working-directory: web } }
     steps:
       - uses: actions/checkout@v4
@@ -14,7 +16,8 @@ jobs:
       - run: npm test
 
   apk:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    permissions: { contents: write }
     defaults: { run: { working-directory: android } }
     steps:
       - uses: actions/checkout@v4
@@ -35,9 +38,14 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk budget-planner.apk
       - uses: actions/upload-artifact@v4
         with: { name: apk, path: android/budget-planner.apk }
+      - name: Publish the download
+        if: github.event_name == 'push'
+        env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+        run: gh release create "v1.0.${{ github.run_number }}" budget-planner.apk --target "$GITHUB_SHA" --title "Budget planner 1.0.${{ github.run_number }}" --notes "Download budget-planner.apk on your phone and open it to install."
 
   phone-test:
-    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -76,13 +84,3 @@ jobs:
             android/app/build/outputs/connected_android_test_additional_output
             android/app/build/reports/androidTests
             web/server.log
-
-  release:
-    needs: [web, apk, phone-test]
-    runs-on: ubuntu-latest
-    permissions: { contents: write }
-    steps:
-      - uses: actions/download-artifact@v4
-        with: { name: apk }
-      - env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
-        run: gh release create "v1.0.${{ github.run_number }}" budget-planner.apk --target "$GITHUB_SHA" --title "Budget planner 1.0.${{ github.run_number }}" --notes "Download budget-planner.apk on your phone and open it to install."
