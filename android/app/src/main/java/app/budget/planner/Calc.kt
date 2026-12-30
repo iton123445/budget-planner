@@ -67,7 +67,7 @@ private fun paydayDates(p: Record, start: String, end: String): List<String> {
     if (first > end) return emptyList()
     val days = p.ints("days")
     val dates = if (p.str("unit") == "month") {
-        generateSequence(monthOf(first)) { addMonths(it, 1) }.takeWhile { it <= monthOf(end) }.flatMap { m -> days.map { onDay(m, it) } }
+        generateSequence(monthOf(first)) { addMonths(it, 1) }.takeWhile { it <= monthOf(end) }.flatMap { m -> days.filter { it > 0 }.map { onDay(m, it) } }
     } else {
         fun week(d: LocalDate) = Math.floorDiv(d.toEpochDay() + 3, 7L)
         val base = week(LocalDate.parse(from))

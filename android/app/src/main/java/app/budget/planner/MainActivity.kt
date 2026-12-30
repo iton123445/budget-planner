@@ -25,6 +25,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
@@ -73,7 +74,7 @@ private fun Login(state: State, status: SyncStatus, loggingIn: () -> Unit) {
     var problem by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).systemBarsPadding().imePadding().padding(24.dp), Arrangement.spacedBy(16.dp, Alignment.CenterVertically)) {
+    Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(16.dp, Alignment.CenterVertically)) {
         Image(painterResource(R.drawable.logo), null, Modifier.size(72.dp).background(colorResource(R.color.brand), RoundedCornerShape(18.dp)))
         Text("Budget planner", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Text(if (status.loggedOut) status.text else "Log in with the password you chose on the website. Forgot it? Reset it there.", color = LocalPalette.current.muted)
@@ -126,7 +127,9 @@ class Actions(val open: (Form) -> Unit, val go: (String) -> Unit, private val mo
     /** Saves an entry and says so. Undo puts back what was there before. */
     fun save(type: String, id: String?, text: String, icon: Int, data: JsonObject, tone: Tone = Tone.GOOD) {
         val key = id ?: newId()
+        // A planned salary isn't stored until it changes, so look it up in the schedule.
         val old = now()[key]?.takeIf { !it.deleted }
+            ?: if (type == "income" && id != null && ":" in id) incomeFor(now().values.toList(), monthOf(id.substringAfterLast(':'))).find { it.id == id } else null
         Store.put(type, key, data = data)
         say(text, icon, tone) { if (old != null) Store.put(old.type, old.id, data = old.data) else removeId(key) }
     }
@@ -238,7 +241,7 @@ private fun Planner(state: State, status: SyncStatus, greet: Boolean, greeted: (
     Scaffold(snackbarHost = { SnackbarHost(snackbar) { NoteBar(it) } }, bottomBar = {
         NavigationBar { TABS.forEach { (name, icon) -> NavigationBarItem(tab == name, { tab = name }, { Icon(painterResource(icon), null) }, label = { Text(name, maxLines = 1, fontSize = 11.sp) }) } }
     }) { inside ->
-        Column(Modifier.padding(inside).fillMaxSize().wrapContentWidth().widthIn(max = 640.dp).fillMaxWidth()) {
+        Column(Modifier.padding(inside).consumeWindowInsets(inside).imePadding().fillMaxSize().wrapContentWidth().widthIn(max = 640.dp).fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(onClickLabel = "Choose another month") { picking = true }.heightIn(min = 48.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
                     Text(monthName(month), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
@@ -278,8 +281,8 @@ private fun MonthPicker(records: List<Record>, month: String, close: () -> Unit,
     val now = monthOf(today())
     var year by remember { mutableIntStateOf(month.take(4).toInt()) }
     val used = remember(records) { records.filter { !it.deleted }.map { it.date.ifEmpty { it.str("paidOn") } }.filter { it.isNotEmpty() }.map(::monthOf).toSet() }
-    ModalBottomSheet(close) {
-        Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp), Arrangement.spacedBy(8.dp)) {
+    ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp), Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ year-- }, enabled = year > 2000) { Icon(painterResource(R.drawable.ic_chevron_left), "Previous year") }
                 Text("$year", Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -403,7 +406,8 @@ private fun LazyListScope.home(records: List<Record>, month: String, money: Mone
             fun choose(save: Boolean) = actions.leftover(left.month, left.cents, save, money)
             Column(Modifier.animateItem().padding(bottom = 16.dp).fillMaxWidth().background(LocalPalette.current.tile, RoundedCornerShape(20.dp)).padding(20.dp), Arrangement.spacedBy(12.dp)) {
                 Text("You have ${money(left.cents)} left from ${monthName(left.month)}. What should happen to it?", fontWeight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button({ choose(true) }) { Text("Move to savings") }
                     TextButton({ choose(false) }) { Text("Carry it over") }
                 }
@@ -456,6 +460,7 @@ private fun LazyListScope.home(records: List<Record>, month: String, money: Mone
         var amount by rememberSaveable { mutableStateOf("") }
         var category by rememberSaveable { mutableStateOf("Food") }
         var bad by remember { mutableStateOf(false) }
+        val focus = LocalFocusManager.current
         Title("Log spending")
         CategoryChips(category) { category = it }
         Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
@@ -467,6 +472,7 @@ private fun LazyListScope.home(records: List<Record>, month: String, money: Mone
                 if (cents != null) {
                     actions.spend(cents, category, if (current) today() else "$month-01", money)
                     amount = ""
+                    focus.clearFocus() // Hides the keyboard, which would cover the message.
                 }
             }, Modifier.height(52.dp)) { Text("Add") }
         }
@@ -509,7 +515,7 @@ private fun LazyListScope.bills(records: List<Record>, month: String, money: Mon
     val s = summary(records, month)
     item("title") { Title("Bills", "Add bill") { actions.open(Form.Bill(null)) } }
     if (list.isEmpty()) item("empty") { Empty("No bills this month. Add rent, internet or anything with a due date.") }
-    items(list, { "${it.billId}:${it.month}" }) { BillEntry(it, records, money, actions, Modifier.animateItem()) }
+    items(list, { it.paymentId ?: "${it.billId}:${it.month}" }) { BillEntry(it, records, money, actions, Modifier.animateItem()) }
     if (list.isNotEmpty()) item("total") { Empty("${money(s.unpaid)} still to pay out of ${money(s.bills)}.") }
     val next = if (month == monthOf(today())) upcomingBills(records, month) else emptyList()
     if (next.isNotEmpty()) item("next-title") { Title("Coming up") }

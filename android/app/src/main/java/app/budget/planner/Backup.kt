@@ -19,14 +19,14 @@ private val day: Check = { v -> isDay(string(v)) }
 private val FIELDS: Map<String, Map<String, Check>> = mapOf(
     "income" to mapOf("name" to text, "cents" to cents, "date" to day, "received" to flag),
     "bill" to mapOf("name" to text, "cents" to cents, "due" to day, "monthly" to flag),
-    "payment" to mapOf("billId" to text, "name" to text, "cents" to cents, "month" to { v -> isDay(string(v)?.plus("-01")) }, "paidOn" to day),
+    "payment" to mapOf("billId" to text, "name" to text, "cents" to cents, "month" to { v: JsonElement? -> isDay(string(v)?.plus("-01")) }, "paidOn" to day),
     "expense" to mapOf("cents" to cents, "category" to text, "note" to text, "date" to day),
     "saving" to mapOf("cents" to cents, "date" to day, "leftover" to flag),
-    "settings" to mapOf("currency" to { v -> string(v)?.matches(Regex("[A-Z]{3}")) == true }, "savingsPlan" to cents, "goalName" to text, "goalCents" to cents),
+    "settings" to mapOf("currency" to { v: JsonElement? -> string(v)?.matches(Regex("[A-Z]{3}")) == true }, "savingsPlan" to cents, "goalName" to text, "goalCents" to cents),
     "rollover" to mapOf("choice" to text),
-    "payday" to mapOf("name" to text, "cents" to cents, "notify" to flag, "unit" to { v -> string(v) in listOf("week", "month") },
-        "interval" to { v -> number(v) in 1L..4L }, "from" to day,
-        "days" to { v -> v is JsonArray && v.isNotEmpty() && v.all { d -> number(d) in 0L..31L } })
+    "payday" to mapOf("name" to text, "cents" to cents, "notify" to flag, "unit" to { v: JsonElement? -> string(v) in listOf("week", "month") },
+        "interval" to { v: JsonElement? -> number(v) in 1L..4L }, "from" to day,
+        "days" to { v: JsonElement? -> v is JsonArray && v.isNotEmpty() && v.all { d -> number(d) in 0L..31L } })
 )
 private operator fun LongRange.contains(n: Long?) = n != null && n >= first && n <= last
 

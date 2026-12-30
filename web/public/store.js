@@ -2,7 +2,7 @@ import { toRestore } from './backup.js';
 
 // Entries live in IndexedDB, one row each, so saving stays quick and years of them fit.
 const empty = () => ({ token: null, cursor: 0, records: {}, pending: [] });
-let state = empty(), db = null, list = null, running = null;
+let state = empty(), db = null, list = null, running = null, unsaved = false;
 const listeners = new Set(), tabs = new BroadcastChannel('budget-planner');
 export const status = { text: '', loggedOut: false };
 const NOT_SAVED = 'This browser couldn’t save your last entry. Free up some space, and stay online so it reaches your account.';
@@ -36,8 +36,9 @@ async function save(ids = [], sent = []) {
     for (const id of sent) tx.objectStore('pending').delete(id);
     tx.objectStore('meta').put({ token: state.token, cursor: state.cursor }, 'login');
     await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = () => reject(tx.error); });
+    unsaved = false;
     tabs.postMessage('changed');
-  } catch (e) { console.error(e); status.text = NOT_SAVED; changed(); }
+  } catch (e) { console.error(e); unsaved = true; status.text = NOT_SAVED; changed(); }
 }
 function changed() { listeners.forEach(f => f()); }
 tabs.onmessage = async () => { await load(); changed(); };
@@ -98,7 +99,7 @@ async function run() {
   } catch (e) {
     status.loggedOut = e.status === 401;
     status.text = e.status === 401 ? 'Please log in again to sync. Your entries are safe on this device.'
-      : e.status ? e.message : 'You’re offline. Entries are saved here and will sync later.';
+      : e.status ? e.message : unsaved ? NOT_SAVED : 'You’re offline. Entries are saved here and will sync later.';
   }
   // Redrawing only for real news keeps animations and focus intact.
   if (news || status.text !== before) changed();

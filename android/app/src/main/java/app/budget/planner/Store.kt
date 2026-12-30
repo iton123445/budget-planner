@@ -10,6 +10,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -47,8 +48,11 @@ object Store {
     fun init(context: Context) {
         val path = File(context.filesDir, "budget.json")
         file = AtomicFile(path)
-        if (path.exists()) _state.value = try {
+        // Always read: after a crash while saving, this also brings back the last good copy.
+        _state.value = try {
             json.decodeFromString<State>(file.readFully().decodeToString())
+        } catch (e: FileNotFoundException) {
+            State()
         } catch (e: IllegalArgumentException) {
             // Keep the unreadable file instead of writing over it.
             Log.e("Store", "Saved entries could not be read", e)
@@ -63,17 +67,20 @@ object Store {
         scope.launch { write() }
     }
 
-    @Synchronized private fun write() {
+    /** False when the phone couldn't save. */
+    @Synchronized private fun write(): Boolean {
         val latest = _state.value
-        if (latest === written) return
-        val out = try { file.startWrite() } catch (e: IOException) { return notSaved(e) }
+        if (latest === written) return true
+        val out = try { file.startWrite() } catch (e: IOException) { notSaved(e); return false }
         try {
             out.write(json.encodeToString(State.serializer(), latest).encodeToByteArray())
             file.finishWrite(out)
             written = latest
+            return true
         } catch (e: IOException) {
             file.failWrite(out)
             notSaved(e)
+            return false
         }
     }
     private fun notSaved(e: IOException) {
@@ -99,7 +106,7 @@ object Store {
 
     suspend fun sync() = syncing.withLock {
         if (_state.value.token == null) return@withLock
-        _status.value = try {
+        val result = try {
             do {
                 val before = _state.value
                 val sent = before.pending.take(500).mapNotNull { before.records[it] }
@@ -120,13 +127,16 @@ object Store {
         } catch (e: ApiError) {
             if (e.status == 401) SyncStatus("Please log in again to sync. Your entries are safe on this phone.", true) else SyncStatus(e.message!!)
         } catch (e: IOException) {
-            SyncStatus("You\u2019re offline. Entries are saved here and will sync later.")
+            if (write()) SyncStatus("You\u2019re offline. Entries are saved here and will sync later.") else _status.value
         }
+        // Logged out meanwhile: nothing left to report on.
+        if (_state.value.token != null) _status.value = result
     }
 
     suspend fun login(address: String, password: String) = withContext(Dispatchers.IO) {
         val typed = address.trim().trimEnd('/')
         val site = if ("://" in typed) typed else "https://$typed"
+        require(site.startsWith("https://", true) || site.startsWith("http://", true)) { "Not a website address" }
         val old = _state.value
         if (old.token != null && old.site != site) throw ApiError(0, "Log out before using a different site.")
         val status = request(site, "status", null, null)
@@ -135,10 +145,10 @@ object Store {
         val token = request(site, "login", buildJsonObject { put("key", stretch(password, salt)) }, null).getValue("token").jsonPrimitive.content
         update { it.copy(site = site, token = token) }
         _status.value = SyncStatus()
-        sync()
+        syncSoon() // In Store's own scope: the login screen and its scope end as soon as there is a token.
     }
 
-    suspend fun logout() = withContext(Dispatchers.IO) {
+    suspend fun logout() = withContext(NonCancellable + Dispatchers.IO) {
         try { post("logout", buildJsonObject {}) } catch (e: IOException) { Log.w("Store", e) } catch (e: ApiError) { Log.w("Store", e) }
         update { State(site = it.site) }
         _status.value = SyncStatus()

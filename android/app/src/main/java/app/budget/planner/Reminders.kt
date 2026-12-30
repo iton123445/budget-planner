@@ -9,9 +9,12 @@ import android.os.Build
 import androidx.work.*
 import java.time.Duration
 import java.time.LocalDateTime
+import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 
 private const val CHANNEL = "reminders"
+
+private fun nextNine(): LocalDateTime = LocalDateTime.now().let { now -> now.toLocalDate().atTime(9, 0).let { if (it.isAfter(now)) it else it.plusDays(1) } }
 
 class App : Application() {
     override fun onCreate() {
@@ -19,9 +22,7 @@ class App : Application() {
         Store.init(this)
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel(CHANNEL, "Bills and salary days", NotificationManager.IMPORTANCE_DEFAULT))
-        val now = LocalDateTime.now()
-        val nine = now.toLocalDate().atTime(9, 0).let { if (it.isAfter(now)) it else it.plusDays(1) }
-        val daily = PeriodicWorkRequestBuilder<ReminderWorker>(1, TimeUnit.DAYS).setInitialDelay(Duration.between(now, nine)).build()
+        val daily = PeriodicWorkRequestBuilder<ReminderWorker>(1, TimeUnit.DAYS).setInitialDelay(Duration.between(LocalDateTime.now(), nextNine())).build()
         WorkManager.getInstance(this).enqueueUniquePeriodicWork("reminders", ExistingPeriodicWorkPolicy.KEEP, daily)
     }
 }
@@ -31,6 +32,10 @@ class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWork
         // A failed sync is fine: reminders also work from what the phone already knows.
         Store.sync()
         if (Store.state.value.token != null) notify(applicationContext, Store.state.value.records.values.toList(), today())
+        // Aim for 9 again; otherwise each late run would push all later ones back.
+        WorkManager.getInstance(applicationContext).enqueueUniquePeriodicWork("reminders", ExistingPeriodicWorkPolicy.UPDATE,
+            PeriodicWorkRequestBuilder<ReminderWorker>(1, TimeUnit.DAYS)
+                .setNextScheduleTimeOverride(nextNine().atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()).build())
         return Result.success()
     }
 

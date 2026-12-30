@@ -62,7 +62,8 @@ function toast(text, undo, name = 'check', tone = 'good') {
 const byId = id => store.records().find(r => r.id === id && !r.deleted);
 /** Saves an entry and says so. Undo puts back what was there before. */
 function save(type, data, id = crypto.randomUUID(), text, name, tone) {
-  const old = byId(id);
+  // A planned salary isn't stored until it changes, so look it up in the schedule.
+  const old = byId(id) || (type === 'income' && id.includes(':') && incomeFor(store.records(), monthOf(id.slice(id.lastIndexOf(':') + 1))).find(r => r.id === id));
   store.put(type, data, id);
   toast(text, () => { if (old) store.put(old.type, old.data, old.id); else if (byId(id)) store.remove(byId(id)); }, name, tone);
 }
