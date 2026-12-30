@@ -401,6 +401,8 @@ private fun LazyListScope.home(records: List<Record>, month: String, money: Mone
     val s = summary(records, month)
     val current = month == monthOf(today())
     val waiting = if (current) dueIncome(records, today()).reversed() else emptyList()
+    // Always first, so cards that arrive after a sync show up instead of landing above the screen.
+    item("top") { Spacer(Modifier.height(1.dp)) }
     if (current) leftoverPrompt(records, today())?.let { left ->
         item("leftover") {
             fun choose(save: Boolean) = actions.leftover(left.month, left.cents, save, money)

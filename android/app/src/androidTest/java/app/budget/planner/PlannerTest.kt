@@ -22,6 +22,8 @@ class PlannerTest {
 
     private fun waitFor(matcher: SemanticsMatcher) = app.waitUntil(30_000) { app.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
     private fun big(text: String) = waitFor(hasTestTag("big") and hasText(text, substring = true))
+    /** Pop-ups cover what is behind them, so wait for one to leave before tapping there. */
+    private fun gone(text: String) = app.waitUntil(30_000) { app.onAllNodes(hasText(text, substring = true)).fetchSemanticsNodes().isEmpty() }
     private fun picture(name: String) {
         app.waitForIdle()
         val dir = InstrumentationRegistry.getArguments().getString("additionalTestOutputDir") ?: return
@@ -32,7 +34,7 @@ class PlannerTest {
         app.onNodeWithTag("site").performTextReplacement("http://10.0.2.2:8787")
         app.onNodeWithTag("password").performTextInput("local-test-only-1")
         app.onNodeWithText("Log in").performClick()
-        big("800.00")
+        app.waitUntil(90_000) { app.onAllNodes(hasTestTag("big") and hasText("800.00", substring = true)).fetchSemanticsNodes().isNotEmpty() }
         picture("home")
 
         val context = tools.targetContext
@@ -46,9 +48,13 @@ class PlannerTest {
         waitFor(hasText("Free to spend: ", substring = true))
         picture("received")
         big("1,100.00")
+        gone("received. Free to spend")
         app.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("amount"))
         app.onNodeWithTag("amount").performTextInput("50")
         app.onNodeWithText("Add").performClick()
+        waitFor(hasText("spent on Food", substring = true))
+        picture("spent")
+        gone("spent on Food")
         app.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription("Mark Water as paid"))
         picture("home-lower")
         app.onNodeWithContentDescription("Mark Water as paid").performClick()
