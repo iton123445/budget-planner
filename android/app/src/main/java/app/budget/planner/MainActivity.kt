@@ -62,11 +62,12 @@ private val TABS = linkedMapOf("Home" to R.drawable.ic_house, "Bills" to R.drawa
 private fun Root() {
     val state by Store.state.collectAsState()
     val status by Store.status.collectAsState()
-    if (state.token == null || status.loggedOut) Login(state, status) else Planner(state, status)
+    var greet by remember { mutableStateOf(false) }
+    if (state.token == null || status.loggedOut) Login(state, status) { greet = true } else Planner(state, status, greet) { greet = false }
 }
 
 @Composable
-private fun Login(state: State, status: SyncStatus) {
+private fun Login(state: State, status: SyncStatus, loggingIn: () -> Unit) {
     var site by rememberSaveable { mutableStateOf(state.site.ifEmpty { BuildConfig.SITE_URL }) }
     var password by remember { mutableStateOf("") }
     var problem by remember { mutableStateOf("") }
@@ -82,7 +83,7 @@ private fun Login(state: State, status: SyncStatus) {
             visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
         if (problem.isNotEmpty()) Text(problem, color = MaterialTheme.colorScheme.error)
         Button({
-            busy = true; problem = ""
+            busy = true; problem = ""; loggingIn()
             scope.launch {
                 try { Store.login(site, password) }
                 catch (e: ApiError) { problem = e.message!! }
@@ -94,28 +95,89 @@ private fun Login(state: State, status: SyncStatus) {
     }
 }
 
-/** What every screen can do. */
-class Actions(val open: (Form) -> Unit, val go: (String) -> Unit, val showMonth: (String) -> Unit, val say: (String, (() -> Unit)?) -> Unit, val backup: () -> Unit, val restore: () -> Unit) {
-    fun receive(r: Record, money: Money) {
-        fun save(received: Boolean) = Store.put("income", r.id, data = JsonObject(r.data + ("received" to JsonPrimitive(received))))
-        save(true)
-        say("${money(r.cents)} received.") { save(false) }
+/** GOOD: saved or money in. WARN: deleted or money out. INFO: moved around or undone. */
+enum class Tone { GOOD, WARN, INFO }
+private class Note(override val message: String, val icon: Int, val tone: Tone, canUndo: Boolean) : SnackbarVisuals {
+    override val actionLabel = if (canUndo) "Undo" else null
+    override val withDismissAction = false
+    override val duration = SnackbarDuration.Short
+}
+
+@Composable
+private fun NoteBar(data: SnackbarData) {
+    val p = LocalPalette.current
+    val note = data.visuals as? Note
+    val (bg, ink) = when (note?.tone) { Tone.WARN -> p.warnBg to p.warn; Tone.INFO -> p.tile to p.accent; else -> p.goodBg to p.good }
+    Snackbar(Modifier.padding(12.dp), action = data.visuals.actionLabel?.let { { TextButton(data::performAction) { Text(it, color = p.bg, fontWeight = FontWeight.Bold) } } }, shape = RoundedCornerShape(16.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(36.dp).background(bg, RoundedCornerShape(12.dp)), Alignment.Center) { Icon(painterResource(note?.icon ?: R.drawable.ic_check), null, Modifier.size(20.dp), tint = ink) }
+            Text(data.visuals.message)
+        }
     }
-    fun togglePaid(d: Due) {
+}
+
+/** What every screen can do. Each change says what happened. */
+class Actions(val open: (Form) -> Unit, val go: (String) -> Unit, private val month: () -> String, private val setMonth: (String) -> Unit, val backup: () -> Unit, val restore: () -> Unit,
+              private val show: (String, Int, Tone, (() -> Unit)?) -> Unit) {
+    private fun now() = Store.state.value.records
+    private fun removeId(id: String) { now()[id]?.let { if (!it.deleted) Store.remove(it) } }
+    fun say(text: String, icon: Int = R.drawable.ic_check, tone: Tone = Tone.GOOD, undo: (() -> Unit)? = null) = show(text, icon, tone, undo)
+
+    /** Saves an entry and says so. Undo puts back what was there before. */
+    fun save(type: String, id: String?, text: String, icon: Int, data: JsonObject, tone: Tone = Tone.GOOD) {
+        val key = id ?: newId()
+        val old = now()[key]?.takeIf { !it.deleted }
+        Store.put(type, key, data = data)
+        say(text, icon, tone) { if (old != null) Store.put(old.type, old.id, data = old.data) else removeId(key) }
+    }
+    private fun freeNow(date: String, money: Money): String {
+        if (monthOf(date) != monthOf(today())) return ""
+        val free = summary(now().values.toList(), monthOf(today())).free
+        return if (free < 0) " You\u2019re short by ${money(-free)}." else " Free to spend: ${money(free)}."
+    }
+    fun showMonth(m: String) {
+        if (m == month()) return
+        setMonth(m)
+        val records = now().values.toList()
+        val received = summary(records, m).received
+        say((if (m == monthOf(today())) "Back to this month" else "Now showing") + ": ${monthName(m)}." + if (received > 0) " ${Money(records)(received)} received." else " No money received.", R.drawable.ic_calendar, Tone.INFO)
+    }
+    fun receive(r: Record, money: Money) {
+        fun mark(received: Boolean) = Store.put("income", r.id, data = JsonObject(r.data + ("received" to JsonPrimitive(received))))
+        mark(true)
+        val salary = r.flag("salary")
+        say("${if (salary) "Salary of " else ""}${money(r.cents)} received.${freeNow(r.date, money)}", if (salary) R.drawable.ic_wallet else R.drawable.ic_arrow_down_left) { mark(false) }
+    }
+    fun spend(cents: Long, category: String, date: String, money: Money) {
+        val id = newId()
+        Store.put("expense", id, data = buildJsonObject { put("cents", cents); put("category", category); put("note", ""); put("date", date) })
+        say("${money(cents)} spent on $category.${freeNow(date, money)}", CATEGORIES[category] ?: R.drawable.ic_ellipsis, Tone.WARN) { removeId(id) }
+    }
+    fun leftover(month: String, cents: Long, save: Boolean, money: Money) {
+        val moved = newId()
+        if (save) Store.put("saving", moved, data = buildJsonObject { put("cents", cents); put("date", lastDay(month)); put("leftover", true) })
+        Store.put("rollover", "rollover:$month", data = buildJsonObject { put("choice", if (save) "save" else "carry") })
+        say("${money(cents)} ${if (save) "moved to savings" else "carried over to this month"}.", if (save) R.drawable.ic_piggy_bank else R.drawable.ic_check) { removeId("rollover:$month"); removeId(moved) }
+    }
+    fun togglePaid(d: Due, money: Money) {
         val id = d.paymentId ?: "${d.billId}:${d.month}"
-        fun undo() { Store.state.value.records[id]?.let { Store.remove(it) } }
-        if (d.paidOn != null) { undo(); say("${d.name} is unpaid again.", null); return }
+        if (d.paidOn != null) {
+            val old = now()[id]
+            removeId(id)
+            say("${d.name} is unpaid again.", R.drawable.ic_undo_2, Tone.INFO) { if (old != null) Store.put(old.type, old.id, data = old.data) }
+            return
+        }
         Store.put("payment", id, data = buildJsonObject { put("billId", d.billId); put("name", d.name); put("cents", d.cents); put("month", d.month); put("paidOn", today()) })
-        say("${d.name} is paid.", ::undo)
+        say("${d.name} is paid: ${money(d.cents)}.") { removeId(id) }
     }
     fun delete(r: Record, text: String) {
         Store.remove(r)
-        say(text) { Store.put(r.type, r.id, data = r.data) }
+        say(text, R.drawable.ic_trash_2, Tone.WARN) { Store.put(r.type, r.id, data = r.data) }
     }
 }
 
 @Composable
-private fun Planner(state: State, status: SyncStatus) {
+private fun Planner(state: State, status: SyncStatus, greet: Boolean, greeted: () -> Unit) {
     val records = remember(state.records) { state.records.values.toList() }
     val money = remember(records) { Money(records) }
     var tab by rememberSaveable { mutableStateOf("Home") }
@@ -125,7 +187,16 @@ private fun Planner(state: State, status: SyncStatus) {
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    fun message(text: String) { scope.launch { snackbar.showSnackbar(text) } }
+    fun show(text: String, icon: Int, tone: Tone, undo: (() -> Unit)?) {
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            if (snackbar.showSnackbar(Note(text, icon, tone, undo != null)) == SnackbarResult.ActionPerformed && undo != null) {
+                undo()
+                show("Undone.", R.drawable.ic_undo_2, Tone.INFO, null)
+            }
+        }
+    }
+    fun message(text: String, good: Boolean = true) = show(text, if (good) R.drawable.ic_check else R.drawable.ic_ellipsis, if (good) Tone.GOOD else Tone.WARN, null)
     var restoring by remember { mutableStateOf<List<Record>?>(null) }
     val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) scope.launch {
@@ -135,14 +206,14 @@ private fun Planner(state: State, status: SyncStatus) {
                     true
                 } catch (e: IOException) { android.util.Log.e("Backup", "Could not write", e); false }
             }
-            message(if (saved) "Backup saved." else "The backup could not be saved there. Try another folder.")
+            message(if (saved) "Backup saved. Keep it somewhere private." else "The backup could not be saved there. Try another folder.", saved)
         }
     }
     val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             try { restoring = withContext(Dispatchers.IO) { readBackup(context.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() }) } }
-            catch (e: BadBackup) { message(e.message!!) }
-            catch (e: IOException) { message("That file could not be opened.") }
+            catch (e: BadBackup) { message(e.message!!, false) }
+            catch (e: IOException) { message("That file could not be opened.", false) }
         }
     }
     restoring?.let { saved ->
@@ -154,20 +225,17 @@ private fun Planner(state: State, status: SyncStatus) {
             }) { Text("Restore") } }, dismissButton = { TextButton({ restoring = null }) { Text("Cancel") } })
     }
     val actions = remember {
-        Actions({ form = it }, { tab = it }, { month = it }, backup = { saveFile.launch("budget-backup-${today()}.json") }, restore = { openFile.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }, say = { text, undo ->
-            scope.launch {
-                snackbar.currentSnackbarData?.dismiss()
-                if (snackbar.showSnackbar(text, if (undo != null) "Undo" else null, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) undo?.invoke()
-            }
-        })
+        Actions({ form = it }, { tab = it }, { month }, { month = it }, backup = { saveFile.launch("budget-backup-${today()}.json") },
+            restore = { openFile.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }, show = ::show)
     }
+    LaunchedEffect(Unit) { if (greet) { greeted(); actions.say("Welcome back.") } }
     if (Build.VERSION.SDK_INT >= 33) {
         val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
         LaunchedEffect(Unit) { ask.launch(Manifest.permission.POST_NOTIFICATIONS) }
     }
     BackHandler(tab != "Home") { tab = "Home" }
 
-    Scaffold(snackbarHost = { SnackbarHost(snackbar) }, bottomBar = {
+    Scaffold(snackbarHost = { SnackbarHost(snackbar) { NoteBar(it) } }, bottomBar = {
         NavigationBar { TABS.forEach { (name, icon) -> NavigationBarItem(tab == name, { tab = name }, { Icon(painterResource(icon), null) }, label = { Text(name, maxLines = 1, fontSize = 11.sp) }) } }
     }) { inside ->
         Column(Modifier.padding(inside).fillMaxSize().wrapContentWidth().widthIn(max = 640.dp).fillMaxWidth()) {
@@ -176,8 +244,8 @@ private fun Planner(state: State, status: SyncStatus) {
                     Text(monthName(month), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.size(22.dp).rotate(90f), tint = LocalPalette.current.accent)
                 }
-                IconButton({ month = addMonths(month, -1) }) { Icon(painterResource(R.drawable.ic_chevron_left), "Previous month") }
-                IconButton({ month = addMonths(month, 1) }, enabled = month < monthOf(today())) { Icon(painterResource(R.drawable.ic_chevron_right), "Next month") }
+                IconButton({ actions.showMonth(addMonths(month, -1)) }) { Icon(painterResource(R.drawable.ic_chevron_left), "Previous month") }
+                IconButton({ actions.showMonth(addMonths(month, 1)) }, enabled = month < monthOf(today())) { Icon(painterResource(R.drawable.ic_chevron_right), "Next month") }
             }
             if (status.text.isNotEmpty()) Text(status.text, Modifier.padding(horizontal = 20.dp, vertical = 4.dp), color = LocalPalette.current.muted)
             AnimatedContent(tab to month, Modifier.fillMaxSize(), transitionSpec = {
@@ -191,15 +259,15 @@ private fun Planner(state: State, status: SyncStatus) {
                         "Bills" -> bills(records, m, money, actions)
                         "Money" -> moneyScreen(records, m, money, actions)
                         "Savings" -> savings(records, money, actions)
-                        else -> settings(records, state.pending.size, money, actions) { scope.launch { Store.logout() } }
+                        else -> settings(records, state.pending.size, money, actions) { scope.launch { Store.logout() }; android.widget.Toast.makeText(context, "You\u2019re logged out.", android.widget.Toast.LENGTH_SHORT).show() }
                     }
                 }
             }
         }
     }
-    if (picking) MonthPicker(records, month, { picking = false }) { month = it; picking = false }
+    if (picking) MonthPicker(records, month, { picking = false }) { actions.showMonth(it); picking = false }
     val start = if (month == monthOf(today())) today() else "$month-01"
-    form?.let { f -> key(f) { FormSheet(f, records, start, { form = null }, actions::delete) } }
+    form?.let { f -> key(f) { FormSheet(f, records, start, { form = null }, actions) } }
 }
 
 /** All twelve months of a year. Months that haven't started can't be opened. */
@@ -320,8 +388,8 @@ private fun BillEntry(d: Due, records: List<Record>, money: Money, actions: Acti
     val bill = records.live("bill").find { it.id == d.billId }
     Entry(modifier, { if (d.paidOn != null) IconTile(R.drawable.ic_check, true) else DateTile(d.due!!, late) }, d.name, dueText(d), money(d.cents),
         if (d.paidOn != null) p.good else if (late) p.warn else p.ink, if (late) p.warn else p.muted, bill?.let { { actions.open(Form.Bill(it)) } }) {
-        if (d.paidOn == null) SmallButton("Paid", "Mark ${d.name} as paid") { actions.togglePaid(d) }
-        else SmallButton("Undo", "Undo payment for ${d.name}", false) { actions.togglePaid(d) }
+        if (d.paidOn == null) SmallButton("Paid", "Mark ${d.name} as paid") { actions.togglePaid(d, money) }
+        else SmallButton("Undo", "Undo payment for ${d.name}", false) { actions.togglePaid(d, money) }
     }
 }
 
@@ -332,10 +400,7 @@ private fun LazyListScope.home(records: List<Record>, month: String, money: Mone
     val waiting = if (current) dueIncome(records, today()).reversed() else emptyList()
     if (current) leftoverPrompt(records, today())?.let { left ->
         item("leftover") {
-            fun choose(save: Boolean) {
-                if (save) Store.put("saving", data = buildJsonObject { put("cents", left.cents); put("date", lastDay(left.month)); put("leftover", true) })
-                Store.put("rollover", "rollover:${left.month}", data = buildJsonObject { put("choice", if (save) "save" else "carry") })
-            }
+            fun choose(save: Boolean) = actions.leftover(left.month, left.cents, save, money)
             Column(Modifier.animateItem().padding(bottom = 16.dp).fillMaxWidth().background(LocalPalette.current.tile, RoundedCornerShape(20.dp)).padding(20.dp), Arrangement.spacedBy(12.dp)) {
                 Text("You have ${money(left.cents)} left from ${monthName(left.month)}. What should happen to it?", fontWeight = FontWeight.SemiBold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -400,10 +465,8 @@ private fun LazyListScope.home(records: List<Record>, month: String, money: Mone
                 val cents = parseCents(amount)
                 bad = cents == null
                 if (cents != null) {
-                    val id = newId()
-                    Store.put("expense", id, data = buildJsonObject { put("cents", cents); put("category", category); put("note", ""); put("date", if (current) today() else "$month-01") })
+                    actions.spend(cents, category, if (current) today() else "$month-01", money)
                     amount = ""
-                    actions.say("${money(cents)} spent on $category.") { Store.state.value.records[id]?.let { Store.remove(it) } }
                 }
             }, Modifier.height(52.dp)) { Text("Add") }
         }
@@ -576,7 +639,7 @@ private fun LazyListScope.settings(records: List<Record>, pending: Int, money: M
             LazyColumn {
                 items(java.util.Currency.getAvailableCurrencies().sortedBy { it.currencyCode }) { c ->
                     Text("${c.currencyCode} (${c.displayName})", Modifier.fillMaxWidth().clickable {
-                        Store.put("settings", "settings", data = JsonObject(settingsOf(records) + ("currency" to JsonPrimitive(c.currencyCode))))
+                        actions.save("settings", "settings", "Amounts now show in ${c.currencyCode}.", R.drawable.ic_wallet, JsonObject(settingsOf(records) + ("currency" to JsonPrimitive(c.currencyCode))))
                         choosing = false
                     }.padding(vertical = 14.dp), fontWeight = if (c.currencyCode == money.code) FontWeight.Bold else FontWeight.Normal)
                 }

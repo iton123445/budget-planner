@@ -89,7 +89,9 @@ private fun Sheet(title: String, close: () -> Unit, save: () -> String?, saveTex
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () -> Unit, delete: (Record, String) -> Unit) {
+fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () -> Unit, actions: Actions) {
+    val money = remember(records) { Money(records) }
+    val delete = actions::delete
     when (form) {
         is Form.Income -> {
             val r = form.record
@@ -101,7 +103,9 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
             Sheet(if (r == null) "Add income" else "Edit income", close, {
                 val c = parseCents(cents)
                 val early = received && date > today()
-                if (c != null && !early) Store.put("income", r?.id ?: newId(), data = buildJsonObject {
+                if (c != null && !early) actions.save("income", r?.id, name.trim().ifEmpty { "Income" }.let { n ->
+                    if (r != null) "$n updated." else if (received) "$n: ${money(c)} received." else "$n: ${money(c)} expected on ${dayName(date)}."
+                }, R.drawable.ic_arrow_down_left, buildJsonObject {
                     put("name", name.trim().ifEmpty { "Income" }); put("cents", c); put("date", date); put("received", received); put("salary", salary)
                 })
                 if (c == null) BAD_AMOUNT else if (early) "Money you\u2019ve received can\u2019t have a future date. Change the date, or turn off \u201creceived\u201d." else null
@@ -121,7 +125,7 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
             var monthly by rememberSaveable { mutableStateOf(r?.flag("monthly") ?: true) }
             Sheet(if (r == null) "Add bill" else "Edit bill", close, {
                 val c = parseCents(cents)
-                if (c != null) Store.put("bill", r?.id ?: newId(), data = buildJsonObject {
+                if (c != null) actions.save("bill", r?.id, name.trim().ifEmpty { "Bill" }.let { if (r != null) "$it updated." else "$it added: ${money(c)}, due ${dayName(due)}." }, R.drawable.ic_receipt_text, buildJsonObject {
                     put("name", name.trim().ifEmpty { "Bill" }); put("cents", c); put("due", due); put("monthly", monthly)
                 })
                 if (c == null) BAD_AMOUNT else null
@@ -140,7 +144,7 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
             var date by rememberSaveable { mutableStateOf(r.date) }
             Sheet("Edit spending", close, {
                 val c = parseCents(cents)
-                if (c != null) Store.put("expense", r.id, data = buildJsonObject { put("cents", c); put("category", category); put("note", note.trim()); put("date", date) })
+                if (c != null) actions.save("expense", r.id, "Spending updated.", R.drawable.ic_check, buildJsonObject { put("cents", c); put("category", category); put("note", note.trim()); put("date", date) })
                 if (c == null) BAD_AMOUNT else null
             }, delete = { delete(r, "Spending deleted.") }) {
                 Field("Amount", cents, true) { cents = it }
@@ -164,10 +168,12 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
                     // A changed schedule applies from today, so it doesn't invent paydays in the past.
                     val changed = r != null && (r.str("unit") != unit || r.num("interval") != interval || r.ints("days").toSet() != days)
                     val start = if (changed && from == r!!.str("from") && from < today()) today() else from
-                    Store.put("payday", r?.id ?: newId(), data = buildJsonObject {
+                    val data = buildJsonObject {
                         put("name", name.trim().ifEmpty { "Salary" }); put("cents", c); put("notify", notify); put("unit", unit); put("interval", interval)
                         put("days", JsonArray(days.sorted().map { JsonPrimitive(it) })); put("from", start)
-                    })
+                    }
+                    val next = Record("", "payday", 0, false, data)
+                    actions.save("payday", r?.id, "${next.str("name")} days ${if (r == null) "added" else "updated"}: ${scheduleText(next)}.", R.drawable.ic_wallet, data)
                     null
                 }
             }, delete = r?.let { { delete(it, "Deleted ${it.str("name")}. Salary you received stays.") } }) {
@@ -191,14 +197,14 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
         }
         is Form.Saving -> {
             val total = records.live("saving").sumOf { it.cents }
-            val money = Money(records)
             var cents by rememberSaveable { mutableStateOf("") }
             var date by rememberSaveable { mutableStateOf(startDate) }
             val title = if (form.sign > 0) "Move to savings" else "Take from savings"
             Sheet(title, close, {
                 val c = parseCents(cents)
                 if (c == null) BAD_AMOUNT else if (form.sign < 0 && c > total) "You have ${money(total)} in savings." else {
-                    Store.put("saving", data = buildJsonObject { put("cents", c * form.sign); put("date", date); put("leftover", false) })
+                    actions.save("saving", null, "${money(c)} ${if (form.sign > 0) "moved to" else "taken from"} savings.", R.drawable.ic_piggy_bank,
+                        buildJsonObject { put("cents", c * form.sign); put("date", date); put("leftover", false) }, if (form.sign > 0) Tone.GOOD else Tone.WARN)
                     null
                 }
             }, title) {
@@ -217,7 +223,7 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
                 val p = read(plan)
                 val g = read(goal)
                 if (p == null || g == null) BAD_AMOUNT else {
-                    Store.put("settings", "settings", data = JsonObject(s + mapOf("savingsPlan" to JsonPrimitive(p), "goalCents" to JsonPrimitive(g), "goalName" to JsonPrimitive(goalName.trim()))))
+                    actions.save("settings", "settings", "Savings plan updated.", R.drawable.ic_piggy_bank, JsonObject(s + mapOf("savingsPlan" to JsonPrimitive(p), "goalCents" to JsonPrimitive(g), "goalName" to JsonPrimitive(goalName.trim()))))
                     null
                 }
             }) {

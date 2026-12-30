@@ -52,14 +52,28 @@ const dateFor = () => month === monthOf(today()) ? today() : `${month}-01`;
 /* ---------- feedback ---------- */
 const toastBox = document.getElementById('toast');
 let toastTimer;
-function toast(text, undo) {
+// tone: 'good' (saved, money in), 'warn' (deleted, money out) or 'info' (moved around, undone)
+function toast(text, undo, name = 'check', tone = 'good') {
   clearTimeout(toastTimer);
-  toastBox.replaceChildren(h('div', {}, h('span', {}, text), undo && h('button', { onclick: () => { toastBox.replaceChildren(); undo(); } }, 'Undo')));
-  toastTimer = setTimeout(() => toastBox.replaceChildren(), 6000);
+  toastBox.replaceChildren(h('div', {}, h('i', { class: tone }, icon(name)), h('span', {}, text),
+    undo && h('button', { onclick: () => { undo(); toast('Undone.', null, 'undo-2', 'info'); } }, 'Undo')));
+  toastTimer = setTimeout(() => toastBox.replaceChildren(), undo ? 6000 : 4000);
+}
+const byId = id => store.records().find(r => r.id === id && !r.deleted);
+/** Saves an entry and says so. Undo puts back what was there before. */
+function save(type, data, id = crypto.randomUUID(), text, name, tone) {
+  const old = byId(id);
+  store.put(type, data, id);
+  toast(text, () => { if (old) store.put(old.type, old.data, old.id); else if (byId(id)) store.remove(byId(id)); }, name, tone);
 }
 function removeWithUndo(r, text) {
   store.remove(r);
-  toast(text, () => store.put(r.type, r.data, r.id));
+  toast(text, () => store.put(r.type, r.data, r.id), 'trash-2', 'warn');
+}
+function freeNow(date) {
+  if (monthOf(date) !== monthOf(today())) return '';
+  const { free } = summary(store.records(), monthOf(today()));
+  return free < 0 ? ` You’re short by ${money(-free)}.` : ` Free to spend: ${money(free)}.`;
 }
 // The big number counts from what was showing to its new value.
 let shownFree = null, counting;
@@ -116,12 +130,14 @@ function incomeForm(r) {
   ], v => {
     const cents = parseCents(v.cents); if (!cents) return BAD_AMOUNT;
     if (v.received && v.date > today()) return 'Money you’ve received can’t have a future date. Change the date, or turn off “received”.';
-    store.put('income', { name: v.name.trim() || 'Income', cents, date: v.date, received: !!v.received, salary: !!v.salary }, r?.id);
+    const name = v.name.trim() || 'Income';
+    save('income', { name, cents, date: v.date, received: !!v.received, salary: !!v.salary }, r?.id,
+      r ? `${name} updated.` : v.received ? `${name}: ${money(cents)} received.` : `${name}: ${money(cents)} expected on ${dayName(v.date)}.`, 'arrow-down-left');
   }, r && (() => removeWithUndo(r, `Deleted ${r.data.name}.`)));
 }
 const receive = r => {
   store.put('income', { ...r.data, received: true }, r.id);
-  toast(`${money(r.data.cents)} received.`, () => store.put('income', { ...r.data, received: false }, r.id));
+  toast(`${r.data.salary ? 'Salary of ' : ''}${money(r.data.cents)} received.${freeNow(r.data.date)}`, () => store.put('income', { ...r.data, received: false }, r.id), r.data.salary ? 'wallet' : 'arrow-down-left');
 };
 const weekday = (n, style = 'long') => new Date(Date.UTC(2027, 0, 3 + n)).toLocaleDateString(undefined, { weekday: style, timeZone: 'UTC' });
 const WEEK = [1, 2, 3, 4, 5, 6, 0];
@@ -156,7 +172,7 @@ function paydayForm(r) {
     // A changed schedule applies from today, so it doesn't invent paydays in the past.
     const plan = p => JSON.stringify([p.unit, p.interval, [...p.days].sort()]);
     if (r && plan(d) !== plan(next) && next.from === d.from && next.from < today()) next.from = today();
-    store.put('payday', next, r?.id);
+    save('payday', next, r?.id, `${next.name} days ${r ? 'updated' : 'added'}: ${scheduleText(next)}.`, 'wallet');
   }, r && (() => removeWithUndo(r, `Deleted ${r.data.name}. Salary you received stays.`)));
 }
 function billForm(r) {
@@ -168,7 +184,8 @@ function billForm(r) {
     r && h('p', { class: 'muted' }, 'Deleting a bill stops it from now on. Payments you already made stay.')
   ], v => {
     const cents = parseCents(v.cents); if (!cents) return BAD_AMOUNT;
-    store.put('bill', { name: v.name.trim() || 'Bill', cents, due: v.due, monthly: !!v.monthly }, r?.id);
+    const name = v.name.trim() || 'Bill';
+    save('bill', { name, cents, due: v.due, monthly: !!v.monthly }, r?.id, r ? `${name} updated.` : `${name} added: ${money(cents)}, due ${dayName(v.due)}.`, 'receipt-text');
   }, r && (() => removeWithUndo(r, `Deleted ${r.data.name}.`)));
 }
 function expenseForm(r) {
@@ -179,7 +196,7 @@ function expenseForm(r) {
   ], v => {
     const cents = parseCents(v.cents); if (!cents) return BAD_AMOUNT;
     if (v.date > today()) return NOT_YET;
-    store.put('expense', { cents, category: v.category, note: v.note.trim(), date: v.date }, r.id);
+    save('expense', { cents, category: v.category, note: v.note.trim(), date: v.date }, r.id, 'Spending updated.');
   }, () => removeWithUndo(r, 'Spending deleted.'));
 }
 function savingForm(sign) {
@@ -189,7 +206,7 @@ function savingForm(sign) {
     const cents = parseCents(v.cents); if (!cents) return BAD_AMOUNT;
     if (v.date > today()) return NOT_YET;
     if (sign < 0 && cents > total) return `You have ${money(total)} in savings.`;
-    store.put('saving', { cents: cents * sign, date: v.date, leftover: false });
+    save('saving', { cents: cents * sign, date: v.date, leftover: false }, undefined, `${money(cents)} ${sign > 0 ? 'moved to' : 'taken from'} savings.`, 'piggy-bank', sign > 0 ? 'good' : 'warn');
   }, null, sign > 0 ? 'Move to savings' : 'Take out');
 }
 function planForm() {
@@ -199,17 +216,17 @@ function planForm() {
     const read = t => t.trim() === '' || /^0+(\.0+)?$/.test(t.trim()) ? 0 : parseCents(t);
     const savingsPlan = read(v.plan), goalCents = read(v.goal);
     if (savingsPlan === null || goalCents === null) return BAD_AMOUNT;
-    store.put('settings', { ...s, savingsPlan, goalCents, goalName: v.goalName.trim() }, 'settings');
+    save('settings', { ...s, savingsPlan, goalCents, goalName: v.goalName.trim() }, 'settings', 'Savings plan updated.', 'piggy-bank');
   });
 }
 function togglePaid(d) {
   if (d.paidOn) {
     const p = store.records().find(r => r.id === d.paymentId);
     if (p) store.remove(p);
-    toast(`${d.name} is unpaid again.`);
+    toast(`${d.name} is unpaid again.`, p && (() => store.put(p.type, p.data, p.id)), 'undo-2', 'info');
   } else {
     store.put('payment', { billId: d.billId, name: d.name, cents: d.cents, month: d.month, paidOn: today() }, `${d.billId}:${d.month}`);
-    toast(`${d.name} is paid.`, () => store.remove(store.records().find(r => r.id === `${d.billId}:${d.month}`)));
+    toast(`${d.name} is paid: ${money(d.cents)}.`, () => { const p = byId(`${d.billId}:${d.month}`); if (p) store.remove(p); });
   }
 }
 
@@ -260,8 +277,10 @@ function Home(all) {
   const prompt = current && leftoverPrompt(all, today());
   const coming = billsFor(all, month).filter(d => !d.paidOn);
   const choose = choice => {
-    if (choice === 'save') store.put('saving', { cents: prompt.cents, date: lastDay(prompt.month), leftover: true });
-    store.put('rollover', { choice }, `rollover:${prompt.month}`);
+    const id = `rollover:${prompt.month}`, moved = crypto.randomUUID(), saving = choice === 'save';
+    if (saving) store.put('saving', { cents: prompt.cents, date: lastDay(prompt.month), leftover: true }, moved);
+    store.put('rollover', { choice }, id);
+    toast(`${money(prompt.cents)} ${saving ? 'moved to savings' : 'carried over to this month'}.`, () => [id, moved].map(byId).filter(Boolean).forEach(store.remove), saving ? 'piggy-bank' : 'check');
   };
   const waiting = current ? dueIncome(all, today()).reverse() : [];
   const quick = h('form', { class: 'quick', onsubmit: e => {
@@ -269,8 +288,9 @@ function Home(all) {
     const v = Object.fromEntries(new FormData(quick)), cents = parseCents(v.cents), box = quick.elements.cents;
     if (!cents) { box.setCustomValidity(BAD_AMOUNT); box.reportValidity(); return; }
     quick.reset();
-    store.put('expense', { cents, category: v.category, note: '', date: dateFor() });
-    toast(`${money(cents)} spent on ${v.category}.`);
+    const date = dateFor(), id = crypto.randomUUID();
+    store.put('expense', { cents, category: v.category, note: '', date }, id);
+    toast(`${money(cents)} spent on ${v.category}.${freeNow(date)}`, () => { if (byId(id)) store.remove(byId(id)); }, CATEGORY_ICONS[v.category], 'warn');
   } }, h('h2', {}, 'Log spending'),
   h('fieldset', { class: 'chips' }, h('legend', {}, 'Category'), CATEGORIES.map(c =>
     h('label', { class: 'chip' }, h('input', { type: 'radio', name: 'category', value: c, defaultChecked: c === 'Food' }), icon(CATEGORY_ICONS[c]), c))),
@@ -375,7 +395,7 @@ function downloadBackup() {
   const url = URL.createObjectURL(new Blob([makeBackup(store.records())], { type: 'application/json' }));
   h('a', { href: url, download: `budget-backup-${today()}.json` }).click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
-  toast('Backup downloaded.');
+  toast('Backup downloaded. Keep it somewhere private.');
 }
 async function restoreBackup(file) {
   try {
@@ -383,7 +403,7 @@ async function restoreBackup(file) {
     if (!confirm('Restore this backup? Entries in it replace the ones here. Anything you added since then stays.')) return;
     const n = store.restore(saved);
     toast(n ? `${n === 1 ? '1 entry' : `${n} entries`} restored.` : 'Everything in this backup is already here.');
-  } catch (err) { toast(err.message); }
+  } catch (err) { toast(err.message, null, 'ellipsis', 'warn'); }
 }
 const currencyNames = new Intl.DisplayNames(undefined, { type: 'currency' });
 const currencies = () => Intl.supportedValuesOf('currency');
@@ -394,8 +414,8 @@ function Settings() {
     paydays.length ? h('ul', { class: 'list' }, paydays.map(r => flash(item(iconTile('wallet', 'good'), r.data.name, `${scheduleText(r.data)}. ${r.data.notify ? 'Reminder on' : 'Reminder off'}.`, amountText(money(r.data.cents)), () => paydayForm(r)), r)))
       : h('p', { class: 'empty' }, 'Add the days you get paid, like every Friday or the 15th and 30th. They’ll show up in your income.')),
   h('section', { class: 'col' }, h('h2', {}, 'General'),
-    field('Currency', 'currency', { value: s.currency, onchange: e => store.put('settings', { ...s, currency: e.target.value }, 'settings') }, currencies()),
-    h('label', {}, 'Animations on this device', h('select', { onchange: e => { localStorage.setItem('budget-motion', e.target.value); applyMotion(); } },
+    field('Currency', 'currency', { value: s.currency, onchange: e => save('settings', { ...s, currency: e.target.value }, 'settings', `Amounts now show in ${e.target.value}.`, 'wallet') }, currencies()),
+    h('label', {}, 'Animations on this device', h('select', { onchange: e => { localStorage.setItem('budget-motion', e.target.value); applyMotion(); toast({ on: 'Animations are on.', off: 'Animations are off.', device: 'Animations now follow your device.' }[e.target.value], null, 'settings', 'info'); } },
       [['device', 'Same as my device'], ['on', 'On'], ['off', 'Off']].map(([value, text]) => h('option', { value, selected: value === motion() }, text)))),
     h('p', { class: 'muted' }, 'This planner only tracks money. It never connects to your bank.'),
     h('div', { class: 'col tight' }, h('h2', {}, 'Backup'), h('p', { class: 'muted' }, 'Saves every entry to a file. Anyone who has the file can read it, so keep it somewhere private.'),
@@ -405,7 +425,7 @@ function Settings() {
     h('div', { class: 'buttons' }, h('button', { onclick: passwordForm }, 'Change password'), h('button', { onclick: () => {
       const n = store.pendingCount();
       if (n && !confirm(`${plural(n, 'entry').replace('entrys', 'entries')} not synced yet will be lost. Log out anyway?`)) return;
-      tab = 'Home'; store.logout().then(boot);
+      tab = 'Home'; store.logout().then(boot).then(() => toast('You’re logged out.', null, 'check', 'info'));
     } }, 'Log out')))];
 }
 
@@ -428,6 +448,7 @@ function loginScreen(mode) {
       else if (mode === 'reset') await store.reset(v.code, v.password);
       else await store.login(v.password);
       ready = true; forgot = false; render();
+      toast({ setup: 'Your planner is ready.', reset: 'Password changed. You’re logged in.', login: 'Welcome back.' }[mode]);
     } catch (err) { error.textContent = explain(err); button.disabled = false; }
   } },
   isNew && field('Setup code', 'code', { required: true, autocomplete: 'off' }),
@@ -440,7 +461,12 @@ let forgot = false;
 
 const TAB_ICONS = { Home: 'house', Bills: 'receipt-text', Money: 'wallet', Savings: 'piggy-bank', Settings: 'settings' };
 const TABS = { Home, Bills, Money, Savings, Settings };
-const showMonth = m => { enter = m > month ? 'next' : 'prev'; month = m; render(); };
+const showMonth = m => {
+  if (m === month) return;
+  enter = m > month ? 'next' : 'prev'; month = m; render();
+  const { received } = summary(store.records(), m);
+  toast(`${m === monthOf(today()) ? 'Back to this month' : 'Now showing'}: ${monthName(m)}.${received > 0 ? ` ${money(received)} received.` : ' No money received.'}`, null, 'calendar', 'info');
+};
 // All twelve months of a year. Months that haven't started can't be opened.
 function monthPicker() {
   const all = store.records(), now = monthOf(today());

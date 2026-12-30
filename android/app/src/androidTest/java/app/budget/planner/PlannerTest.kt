@@ -43,6 +43,8 @@ class PlannerTest {
         assertTrue("$titles", titles.contains("Water is due today") && titles.contains("It\u2019s salary day"))
 
         app.onNodeWithText("Received").performClick()
+        waitFor(hasText("Free to spend: ", substring = true))
+        picture("received")
         big("1,100.00")
         app.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("amount"))
         app.onNodeWithTag("amount").performTextInput("50")
@@ -59,6 +61,11 @@ class PlannerTest {
             picture(tab.lowercase())
         }
         app.onNodeWithContentDescription("Next month").assertIsNotEnabled()
+        app.onNodeWithContentDescription("Previous month").performClick()
+        waitFor(hasText("Now showing", substring = true))
+        picture("month-changed")
+        app.onNodeWithContentDescription("Next month").performClick()
+        waitFor(hasText("Back to this month", substring = true))
         app.onNodeWithText(monthName(monthOf(today()))).performClick()
         waitFor(hasText("This month"))
         picture("months")
