@@ -1,0 +1,32 @@
+# Budget planner: design (approved 2026-12-31)
+
+**Why:** know at any moment how much can be spent without touching bill money.
+
+**Goals:** track income, bills, spending and savings; bill reminders; the same data on phone and web; APK from GitHub; site on Cloudflare.
+**Non-goals:** bank connections, moving money, several users, iOS.
+**Failure would be:** showing bill money as free, or losing entries made offline.
+
+## Approaches
+1. **Native Kotlin app + small Cloudflare site and database (chosen).** Real notifications and offline use. The calculation exists twice, so both sides run the same test cases.
+2. Website wrapped as an app: less code, but weak reminders and not Kotlin.
+3. Kotlin Multiplatform for both: one calculation, but a heavy web download and harder builds.
+
+## Decided by the owner
+- Synced, with one private login. Public repo `iton123445/budget-planner`.
+- Only received income counts; the rest shows as expected.
+- Leftover: ask each month, move to savings or carry over. Unpaid bills carry over as overdue.
+- Reminders 3 days before, 1 day before, on the due date, and while overdue until paid.
+- Owner chooses the currency.
+
+## Builder's calls
+- Amounts are whole cents. Dates are local `YYYY-MM-DD`.
+- Leftover carries over by default until the question is answered, so money never disappears.
+- A monthly bill due on the 31st falls on the last day of shorter months.
+- Deleting a bill keeps its past payments.
+- Records: `income`, `bill`, `payment` (id `billId:YYYY-MM`), `expense`, `saving`, `settings`, `rollover`.
+- Sync: newest edit wins per record; deletions are kept as markers.
+- Server: Cloudflare Worker + D1. First-time setup needs a secret setup code so nobody else can claim the site. Password hashed; login attempts limited.
+- Phone: Compose; local JSON file; WorkManager daily check. GitHub Actions builds and signs the APK.
+
+## Tested at
+Shared calculation cases (web and Kotlin), the HTTP API (login, sync), and the site in a browser.
