@@ -1,0 +1,18 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { summary, reminders, leftoverPrompt, parseCents } from '../public/calc.js';
+
+const cases = JSON.parse(readFileSync(new URL('../../shared/cases.json', import.meta.url)));
+for (const c of cases) test(c.name, () => {
+  assert.deepEqual(summary(c.records, c.month), c.summary);
+  assert.deepEqual(reminders(c.records, c.today).map(({ name, due, days }) => ({ name, due, days })), c.reminders);
+  assert.deepEqual(leftoverPrompt(c.records, c.today), c.prompt);
+});
+
+test('amounts are read as whole cents', () => {
+  assert.equal(parseCents('1,500.50'), 150050);
+  assert.equal(parseCents('0.1'), 10);
+  assert.equal(parseCents(' 20 '), 2000);
+  for (const bad of ['', '0', '-5', '1.234', 'abc', '1e5', '99999999999']) assert.equal(parseCents(bad), null, bad);
+});
