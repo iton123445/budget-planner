@@ -4,9 +4,9 @@ const day = v => typeof v === 'string' && /^\d{4}-\d\d-\d\d$/.test(v) && !Number
 const month = v => typeof v === 'string' && day(v + '-01');
 const list = check => v => v === undefined || (Array.isArray(v) && v.every(check));
 const FIELDS = {
-  income: { name: text, cents, date: day, received: flag }, bill: { name: text, cents, due: day, monthly: flag, months: v => v === undefined || (cents(v) && v >= 0 && v <= 360), every: v => v === undefined || (cents(v) && v >= 1 && v <= 12) },
+  income: { name: text, cents, date: day, received: flag }, bill: { name: text, cents, due: day, monthly: flag, months: v => v === undefined || (cents(v) && v >= 0 && v <= 360), every: v => v === undefined || (cents(v) && v >= 1 && v <= 12), icon: v => v === undefined || text(v) },
   payment: { billId: text, name: text, cents, month, paidOn: day }, expense: { cents, category: text, note: text, date: day },
-  saving: { cents, date: day, leftover: flag }, settings: { currency: v => /^[A-Z]{3}$/.test(v), savingsPlan: cents, goalName: text, goalCents: cents, categories: list(text), hidden: list(text), remind: list(v => cents(v) && v >= 0 && v <= 31) },
+  saving: { cents, date: day, leftover: flag }, settings: { currency: v => /^[A-Z]{3}$/.test(v), savingsPlan: cents, goalName: text, goalCents: cents, categories: list(text), hidden: list(text), icons: v => v === undefined || (!!v && typeof v === 'object' && !Array.isArray(v) && Object.values(v).every(text)), remind: list(v => cents(v) && v >= 0 && v <= 31) },
   rollover: { choice: text },
   payday: { name: text, cents, notify: flag, unit: v => v === 'week' || v === 'month', interval: v => cents(v) && v >= 1 && v <= 4, from: day,
     days: v => Array.isArray(v) && v.length > 0 && v.every(d => cents(d) && d >= 0 && d <= 31) }

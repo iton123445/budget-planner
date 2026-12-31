@@ -1,8 +1,10 @@
 package app.budget.planner
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -11,8 +13,18 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.*
 import java.time.*
@@ -26,7 +38,7 @@ sealed interface Form {
     data class Payday(val record: Record?) : Form
     data class Saving(val sign: Int) : Form
     data object Plan : Form
-    data object Category : Form
+    data class Category(val existing: String? = null) : Form
 }
 const val BAD_AMOUNT = "Enter an amount above zero, like 1,500 or 99.50."
 val WEEK = listOf(1, 2, 3, 4, 5, 6, 0)
@@ -72,13 +84,36 @@ private fun DateField(label: String, date: String, pastOnly: Boolean = false, on
     }
 }
 
+/** Scrolling a form past its end would drag the whole sheet and shake it. The sheet moves only by its handle. */
+object KeepSheetStill : NestedScrollConnection {
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) = available
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity) = available
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun IconPicker(chosen: String, choose: (String) -> Unit) {
+    Text("Icon (optional)", fontWeight = FontWeight.SemiBold)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val p = LocalPalette.current
+        for (name in listOf("") + ICONS.keys) {
+            val on = chosen == name
+            Box(Modifier.height(48.dp).widthIn(min = 48.dp).clip(RoundedCornerShape(14.dp)).background(if (on) p.ink else p.bg).selectable(on, role = Role.RadioButton) { choose(name) }
+                .semantics { contentDescription = ICONS[name]?.first ?: "No icon" }, Alignment.Center) {
+                val icon = pickedIcon(name)
+                if (icon == null) Text("None", Modifier.padding(horizontal = 12.dp), color = if (on) p.bg else p.ink) else Icon(painterResource(icon), null, Modifier.size(22.dp), tint = if (on) p.bg else p.ink)
+            }
+        }
+    }
+}
+
 /** [save] returns what is wrong, or null when it saved. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Sheet(title: String, close: () -> Unit, save: () -> String?, saveText: String = "Save", delete: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     var problem by remember { mutableStateOf<String?>(null) }
     ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp).imePadding(), Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.imePadding().nestedScroll(KeepSheetStill).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp), Arrangement.spacedBy(14.dp)) {
             Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             content()
             problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -125,13 +160,14 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
             var due by rememberSaveable { mutableStateOf(r?.str("due") ?: startDate) }
             var often by rememberSaveable { mutableStateOf(if (r == null || r.flag("monthly")) (if ((r?.num("months") ?: 0) > 0) "months" else "${maxOf(1, r?.num("every") ?: 1)}") else "once") }
             var months by rememberSaveable { mutableStateOf(r?.num("months")?.takeIf { it > 0 }?.toString() ?: "") }
+            var icon by rememberSaveable { mutableStateOf(r?.str("icon") ?: "") }
             Sheet(if (r == null) "Add bill" else "Edit bill", close, {
                 val c = parseCents(cents)
                 val count = if (often == "months") months.trim().toIntOrNull()?.takeIf { it in 1..360 } else 0
                 if (c != null && count != null) actions.save("bill", r?.id, name.trim().ifEmpty { "Bill" }.let {
                     if (r != null) "$it updated." else if (count > 0) "$it added: ${money(c)} for ${plural(count, "month")}." else "$it added: ${money(c)}, due ${dayName(due)}."
                 }, R.drawable.ic_receipt_text, buildJsonObject {
-                    put("name", name.trim().ifEmpty { "Bill" }); put("cents", c); put("due", due); put("monthly", often != "once"); put("months", count); put("every", often.toIntOrNull() ?: 1)
+                    put("name", name.trim().ifEmpty { "Bill" }); put("cents", c); put("due", due); put("monthly", often != "once"); put("months", count); put("every", often.toIntOrNull() ?: 1); put("icon", icon)
                 })
                 if (c == null) BAD_AMOUNT else if (count == null) "Enter how many months you\u2019ll pay, from 1 to 360." else null
             }, delete = r?.let { { delete(it, "Deleted ${it.str("name")}. Past payments stay.") } }) {
@@ -146,6 +182,7 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
                     Field("Months to pay", months, tooLong = 3, whole = true) { months = it }
                     Text(if (r == null) "Already started? Use your next due date and the months you have left." else "Counted from the first due date.", color = LocalPalette.current.muted)
                 }
+                IconPicker(icon) { icon = it }
             }
         }
         is Form.Expense -> {
@@ -160,7 +197,7 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
                 if (c == null) BAD_AMOUNT else null
             }, delete = { delete(r, "Spending deleted.") }) {
                 Field("Amount", cents, true) { cents = it }
-                CategoryChips(category, (categories(records) + r.str("category")).distinct()) { category = it }
+                CategoryChips(category, (categories(records) + r.str("category")).distinct(), records) { category = it }
                 Field("Note (optional)", note, tooLong = 200) { note = it }
                 DateField("Date", date, true) { date = it }
             }
@@ -224,22 +261,36 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
                 DateField("Date", date, true) { date = it }
             }
         }
-        Form.Category -> {
+        is Form.Category -> {
+            val existing = form.existing
             var name by rememberSaveable { mutableStateOf("") }
-            Sheet("Add category", close, {
+            var icon by rememberSaveable { mutableStateOf((iconNames(records)[existing ?: ""] as? JsonPrimitive)?.contentOrNull ?: "") }
+            fun withIcon(category: String, settings: JsonObject): JsonObject {
+                val icons: MutableMap<String, JsonElement> = iconNames(records).toMutableMap()
+                if (icon.isEmpty()) icons.remove(category) else icons[category] = JsonPrimitive(icon)
+                return JsonObject(settings + ("icons" to JsonObject(icons)))
+            }
+            Sheet(if (existing != null) "Icon for $existing" else "Add category", close, {
                 val own = settingList(records, "categories")
                 val n = name.trim()
-                if (n.isEmpty()) "Enter a name."
+                if (existing != null) {
+                    actions.save("settings", "settings", "$existing has a new icon.", pickedIcon(icon) ?: CATEGORIES[existing] ?: R.drawable.ic_tag, withIcon(existing, settingsOf(records)))
+                    null
+                } else if (n.isEmpty()) "Enter a name."
                 else if (categories(records).any { it.equals(n, ignoreCase = true) }) "You already have $n."
                 else if (own.size >= 20) "You can have 20 categories of your own. Remove one in Settings first."
                 else {
                     // Adding a usual one that was removed brings it back.
                     val usual = CATEGORIES.keys.find { it.equals(n, ignoreCase = true) }
-                    actions.save("settings", "settings", "${usual ?: n} added to your categories.", categoryIcon(usual ?: n),
-                        if (usual != null) withList(records, "hidden", settingList(records, "hidden") - usual) else withList(records, "categories", own + n))
+                    val saved = usual ?: n
+                    actions.save("settings", "settings", "$saved added to your categories.", pickedIcon(icon) ?: CATEGORIES[saved] ?: R.drawable.ic_tag,
+                        withIcon(saved, if (usual != null) withList(records, "hidden", settingList(records, "hidden") - usual) else withList(records, "categories", own + n)))
                     null
                 }
-            }, "Add") { Field("Name", name, tooLong = 24) { name = it } }
+            }, if (existing != null) "Save" else "Add") {
+                if (existing == null) Field("Name", name, tooLong = 24) { name = it }
+                IconPicker(icon) { icon = it }
+            }
         }
         Form.Plan -> {
             val s = settingsOf(records)

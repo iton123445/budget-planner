@@ -6,7 +6,12 @@ import { summary, incomeFor, dueIncome, salaryFor, upcomingBills, billsFor, plan
 const root = document.getElementById('app'), dialog = document.getElementById('dialog');
 const CATEGORY_ICONS = { Food: 'utensils', Transport: 'bus', Shopping: 'shopping-bag', Health: 'heart-pulse', Fun: 'party-popper', Family: 'users', Other: 'ellipsis' };
 const CATEGORIES = Object.keys(CATEGORY_ICONS);
-const categoryIcon = c => Object.hasOwn(CATEGORY_ICONS, c) ? CATEGORY_ICONS[c] : 'tag';
+// Icons to pick for a category or bill, with the names read out for them. ICONS on the phone has the same ones.
+const ICON_CHOICES = { 'paw-print': 'Pets', 'graduation-cap': 'School', 'book-open': 'Books', car: 'Car', fuel: 'Fuel', plane: 'Travel', gift: 'Gifts', smartphone: 'Phone', laptop: 'Laptop', tv: 'TV', wifi: 'Internet', zap: 'Electricity',
+  droplet: 'Water', flame: 'Gas', house: 'Home', shirt: 'Clothes', dumbbell: 'Gym', 'gamepad-2': 'Games', coffee: 'Coffee', baby: 'Baby', heart: 'Heart', pill: 'Medicine', shield: 'Insurance', 'credit-card': 'Card', landmark: 'Bank',
+  briefcase: 'Work', scissors: 'Haircut', wrench: 'Repairs', utensils: 'Food', bus: 'Transport', 'shopping-bag': 'Shopping', 'heart-pulse': 'Health', 'party-popper': 'Fun', users: 'Family', 'piggy-bank': 'Savings', wallet: 'Money' };
+const picked = name => typeof name === 'string' && Object.hasOwn(ICON_CHOICES, name) ? name : '';
+const categoryIcon = c => { const { icons } = settings(); return (Object.hasOwn(icons, c) && picked(icons[c])) || (Object.hasOwn(CATEGORY_ICONS, c) ? CATEGORY_ICONS[c] : 'tag'); };
 let tab = 'Home', month = monthOf(today()), ready = null, loadError = '', enter = '';
 // Animations follow the device unless chosen in Settings. The choice stays on this device.
 const systemCalm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -36,7 +41,7 @@ function icon(name) {
   return svg;
 }
 
-const settings = () => ({ currency: 'USD', savingsPlan: 0, goalName: '', goalCents: 0, categories: [], hidden: [], remind: REMIND, ...live(store.records(), 'settings')[0]?.data });
+const settings = () => ({ currency: 'USD', savingsPlan: 0, goalName: '', goalCents: 0, categories: [], hidden: [], icons: {}, remind: REMIND, ...live(store.records(), 'settings')[0]?.data });
 const money = cents => new Intl.NumberFormat(undefined, { style: 'currency', currency: settings().currency, currencyDisplay: 'narrowSymbol' }).format(cents / 100);
 const signed = cents => (cents > 0 ? '+' : cents < 0 ? '−' : '') + money(Math.abs(cents));
 /** The categories to choose from: the usual ones that aren't removed, then the user's own. */
@@ -121,6 +126,8 @@ function openForm(title, fields, onSave, onDelete, saveText = 'Save') {
   dialog.replaceChildren(form);
   dialog.showModal();
 }
+const iconField = chosen => h('fieldset', { class: 'chips icon-choices' }, h('legend', {}, 'Icon (optional)'), ['', ...Object.keys(ICON_CHOICES)].map(n =>
+  h('label', { class: 'chip', title: ICON_CHOICES[n] || 'No icon' }, h('input', { type: 'radio', name: 'icon', value: n, checked: n === chosen, 'aria-label': ICON_CHOICES[n] || 'No icon' }), n ? icon(n) : 'None')));
 const BAD_AMOUNT = 'Enter an amount above zero, like 1,500 or 99.50.';
 
 const NOT_YET = 'That date hasn’t happened yet.';
@@ -190,13 +197,13 @@ function billForm(r) {
   openForm(r ? 'Edit bill' : 'Add bill', [
     field('Name', 'name', { value: d.name, required: true, maxLength: 80, placeholder: 'Internet' }), amount('Amount', 'cents', d.cents),
     field(r ? 'First due date' : 'Due date', 'due', { type: 'date', value: d.due, required: true }),
-    h('label', {}, 'How often', repeat), count,
+    h('label', {}, 'How often', repeat), count, iconField(picked(d.icon)),
     r && h('p', { class: 'muted' }, 'Deleting a bill stops it from now on. Payments you already made stay.')
   ], v => {
     const cents = parseCents(v.cents); if (!cents) return BAD_AMOUNT;
     const name = v.name.trim() || 'Bill', months = v.repeat === 'months' ? Number(v.months) : 0;
     if (v.repeat === 'months' && !(Number.isInteger(months) && months >= 1 && months <= 360)) return 'Enter how many months you’ll pay, from 1 to 360.';
-    save('bill', { name, cents, due: v.due, monthly: v.repeat !== 'once', months, every: Number(v.repeat) || 1 }, r?.id,
+    save('bill', { name, cents, due: v.due, monthly: v.repeat !== 'once', months, every: Number(v.repeat) || 1, icon: v.icon || '' }, r?.id,
       r ? `${name} updated.` : months ? `${name} added: ${money(cents)} for ${plural(months, 'month')}.` : `${name} added: ${money(cents)}, due ${dayName(v.due)}.`, 'receipt-text');
   }, r && (() => removeWithUndo(r, `Deleted ${r.data.name}.`)));
 }
@@ -211,19 +218,21 @@ function expenseForm(r) {
     save('expense', { cents, category: v.category, note: v.note.trim(), date: v.date }, r.id, 'Spending updated.');
   }, () => removeWithUndo(r, 'Spending deleted.'));
 }
-/** Adds a spending category of the user's own and picks it. */
-function categoryForm() {
-  openForm('Add category', [field('Name', 'name', { required: true, maxLength: 24, autocomplete: 'off', placeholder: 'Pets' })], v => {
-    const s = settings(), name = v.name.trim();
+/** Adds a spending category of the user's own and picks it, or changes the icon of one they have. */
+function categoryForm(existing) {
+  openForm(existing ? `Icon for ${existing}` : 'Add category', [!existing && field('Name', 'name', { required: true, maxLength: 24, autocomplete: 'off', placeholder: 'Pets' }), iconField(existing ? picked(settings().icons[existing]) : '')], v => {
+    const s = settings(), withIcon = name => { const icons = { ...s.icons }; delete icons[name]; if (v.icon) icons[name] = v.icon; return icons; };
+    if (existing) return save('settings', { ...s, icons: withIcon(existing) }, 'settings', `${existing} has a new icon.`, v.icon || categoryIcon(existing));
+    const name = v.name.trim();
     if (!name) return 'Enter a name.';
     if (categories(s).some(c => c.toLowerCase() === name.toLowerCase())) return `You already have ${name}.`;
     if (s.categories.length >= 20) return 'You can have 20 categories of your own. Remove one in Settings first.';
     // Adding a usual one that was removed brings it back.
-    const usual = CATEGORIES.find(c => c.toLowerCase() === name.toLowerCase());
-    save('settings', usual ? { ...s, hidden: s.hidden.filter(c => c !== usual) } : { ...s, categories: [...s.categories, name] }, 'settings', `${usual || name} added to your categories.`, categoryIcon(usual || name));
+    const usual = CATEGORIES.find(c => c.toLowerCase() === name.toLowerCase()), saved = usual || name, icons = withIcon(saved);
+    save('settings', usual ? { ...s, icons, hidden: s.hidden.filter(c => c !== usual) } : { ...s, icons, categories: [...s.categories, name] }, 'settings', `${saved} added to your categories.`, v.icon || categoryIcon(saved));
     const quick = root.querySelector('.quick');
-    if (quick) quick.elements.category.value = usual || name;
-  }, null, 'Add');
+    if (quick) quick.elements.category.value = saved;
+  }, null, existing ? 'Save' : 'Add');
 }
 function savingForm(sign) {
   const total = summary(store.records(), month).savingsTotal;
@@ -276,8 +285,9 @@ const amountText = (t, cls = '') => h('span', { class: `num ${cls}` }, t);
 const inOut = cents => amountText(signed(cents), cents > 0 ? 'good' : 'warn');
 // A just-saved entry flashes once so it's easy to spot.
 const flash = (li, r) => { if (r && Date.now() - r.updatedAt < 500) li.classList.add('new'); return li; };
-function section(title, items, empty, action) {
-  return h('section', {}, h('div', { class: 'row' }, h('h2', {}, title), action),
+const totalOf = dues => dues.length > 0 && `${money(dues.reduce((t, d) => t + d.cents, 0))} in total for ${plural(dues.length, 'bill')}.`;
+function section(title, items, empty, action, note) {
+  return h('section', {}, h('div', { class: 'row' }, h('h2', {}, title), action), note && h('p', { class: 'total' }, note),
     items.length ? h('ul', { class: 'list' }, items) : h('p', { class: 'empty' }, empty));
 }
 const addButton = (text, onclick) => h('button', { class: 'plain', onclick }, icon('plus'), text);
@@ -287,6 +297,7 @@ function billItem(d) {
     h('button', { class: d.paidOn ? 'small' : 'small pay', onclick: () => togglePaid(d), 'aria-label': `${d.paidOn ? 'Undo payment for' : 'Mark as paid:'} ${d.name}` }, d.paidOn ? 'Undo' : 'Paid')],
   bill && (() => billForm(bill)), late);
   li.classList.add('bill');
+  if (picked(bill?.data.icon)) li.querySelector('.what button').prepend(icon(bill.data.icon));
   return flash(li, store.records().find(r => r.id === (d.paymentId || d.billId)));
 }
 
@@ -308,6 +319,7 @@ function Home(all) {
   const s = summary(all, month), current = month === monthOf(today());
   const prompt = current && leftoverPrompt(all, today());
   const coming = billsFor(all, month).filter(d => !d.paidOn);
+  const later = current ? upcomingBills(all, month) : [];
   const choose = choice => {
     const id = `rollover:${prompt.month}`, moved = crypto.randomUUID(), saving = choice === 'save';
     if (saving) store.put('saving', { cents: prompt.cents, date: lastDay(prompt.month), leftover: true }, moved);
@@ -326,7 +338,7 @@ function Home(all) {
     toast(`${money(cents)} spent on ${v.category}.${freeNow(date)}`, () => { if (byId(id)) store.remove(byId(id)); }, categoryIcon(v.category), 'warn');
   } }, h('h2', {}, 'Log spending'),
   h('fieldset', { class: 'chips' }, h('legend', {}, 'Category'), categories().map((c, i) =>
-    h('label', { class: 'chip' }, h('input', { type: 'radio', name: 'category', value: c, defaultChecked: i === 0 }), icon(categoryIcon(c)), c)), h('button', { type: 'button', class: 'chip new-chip', onclick: categoryForm }, icon('plus'), 'New category')),
+    h('label', { class: 'chip' }, h('input', { type: 'radio', name: 'category', value: c, defaultChecked: i === 0 }), icon(categoryIcon(c)), c)), h('button', { type: 'button', class: 'chip new-chip', onclick: () => categoryForm() }, icon('plus'), 'New category')),
   h('div', { class: 'add' }, amount('Amount', 'cents', 0), h('button', { class: 'main' }, 'Add')));
   quick.elements.cents.addEventListener('input', e => e.target.setCustomValidity(''));
 
@@ -334,7 +346,7 @@ function Home(all) {
   const mood = s.free < 0 ? 'short' : s.free < max * .15 ? 'low' : 'fine';
   const point = cls => () => root.querySelectorAll('.split span').forEach(p => p.classList.toggle('dim', !!cls && !p.classList.contains(cls)));
   const legend = (cls, name, v, to) => h(to ? 'button' : 'div', { class: 'key', onmouseenter: point(cls), onmouseleave: point(), onfocus: point(cls), onblur: point(),
-    ...(to && { onclick: () => go(to), 'aria-label': `${name} ${money(v)}. Open ${to}` }) },
+    ...(to && { onclick: () => go(to, true), 'aria-label': `${name} ${money(v)}. Open ${to}` }) },
   h('span', { class: 'name' }, h('span', { class: `dot ${cls}` }), name), h('span', { class: 'num' }, money(v)));
   const big = h('p', { class: 'big num' });
   countTo(big, s.free);
@@ -347,7 +359,7 @@ function Home(all) {
       waiting.slice(0, 2).map(r => h('div', { class: 'row' }, h('div', { class: 'what' }, h('strong', {}, r.data.name), h('small', {}, `${money(r.data.cents)}, ${dayName(r.data.date)}`)),
         h('button', { class: 'plain', 'aria-label': `Change ${r.data.name}`, onclick: () => incomeForm(r) }, 'Change'),
         h('button', { class: 'main', 'aria-label': `Received ${r.data.name}`, onclick: () => receive(r) }, 'Received'))),
-      waiting.length > 2 && h('button', { onclick: () => go('Money') }, `See all ${waiting.length}`)),
+      waiting.length > 2 && h('button', { onclick: () => go('Money', true) }, `See all ${waiting.length}`)),
     h('section', { class: `hero ${mood}` },
       h('div', {}, h('h2', {}, s.free < 0 ? 'Short by' : mood === 'low' && s.received + s.carried > 0 ? 'Free to spend, running low' : 'Free to spend'),
         big,
@@ -358,11 +370,12 @@ function Home(all) {
       s.expected > 0 && h('p', { class: 'muted' }, `${money(s.expected)} more is expected this month. It isn’t counted yet.`)),
     line && h('p', { class: 'cheer' }, icon('party-popper'), h('span', {}, line)),
     quick),
-  h('div', { class: 'col' }, section('Bills to pay', coming.map(billItem), 'Nothing left to pay this month.', addButton('Add bill', () => billForm())))];
+  h('div', { class: 'col' }, section('Bills to pay', coming.map(billItem), 'Nothing left to pay this month.', addButton('Add bill', () => billForm()), totalOf(coming)),
+    later.length > 0 && h('button', { class: 'later', onclick: () => go('Bills', true) }, h('span', {}, h('strong', {}, 'Coming up later'), h('small', {}, totalOf(later))), icon('chevron-right')))];
 }
 function planItem(p) {
   const bill = byId(p.billId);
-  const li = item(iconTile(p.left ? 'receipt-text' : 'check', p.left ? '' : 'good'), p.name, p.left ? `${p.paid} of ${p.of} paid, ${plural(p.left, 'month')} left. Last one ${dayName(p.last)}, ${p.last.slice(0, 4)}.` : `All ${p.of} paid. Well done!`,
+  const li = item(iconTile(p.left ? picked(bill.data.icon) || 'receipt-text' : 'check', p.left ? '' : 'good'), p.name, p.left ? `${p.paid} of ${p.of} paid, ${plural(p.left, 'month')} left. Last one ${dayName(p.last)}, ${p.last.slice(0, 4)}.` : `All ${p.of} paid. Well done!`,
     p.left ? [amountText(money(p.cents)), h('small', { class: 'muted' }, 'left to pay')] : amountText('Done', 'good'), () => billForm(bill));
   li.querySelector('.what').append(goalBar(p.paid / p.of));
   li.classList.add('plan');
@@ -374,7 +387,7 @@ function Bills(all) {
   return [section('Bills', list.map(billItem), 'No bills this month. Add rent, internet or anything with a due date.', addButton('Add bill', () => billForm())),
     list.length > 0 && h('p', { class: 'muted' }, `${money(s.unpaid)} still to pay out of ${money(s.bills)}.`),
     running.length > 0 && section('Payment plans', running.map(planItem)),
-    month === monthOf(today()) && upcomingBills(all, month).length > 0 && section('Coming up', upcomingBills(all, month).map(billItem))];
+    month === monthOf(today()) && upcomingBills(all, month).length > 0 && section('Coming up', upcomingBills(all, month).map(billItem), '', null, totalOf(upcomingBills(all, month)))];
 }
 // Received salary for the last six months; tapping a month opens it.
 function salaryChart(all) {
@@ -550,8 +563,8 @@ function Settings() {
     paydays.length ? h('ul', { class: 'list' }, paydays.map(r => flash(item(iconTile('wallet', 'good'), r.data.name, `${scheduleText(r.data)}. ${r.data.notify ? 'Reminder on' : 'Reminder off'}.`, amountText(money(r.data.cents)), () => paydayForm(r)), r)))
       : h('p', { class: 'empty' }, 'Add the days you get paid, like every Friday or the 15th and 30th. They’ll show up in your income.')),
   section('Spending categories', categories(s).map(c => item(iconTile(categoryIcon(c)), c, '', categories(s).length > 1 && h('button', { class: 'plain danger', 'aria-label': `Remove ${c}`,
-    onclick: () => save('settings', s.categories.includes(c) ? { ...s, categories: s.categories.filter(x => x !== c) } : { ...s, hidden: [...s.hidden, c] }, 'settings', `${c} removed. Past spending keeps it.`, 'trash-2', 'warn') }, 'Remove'))),
-  '', addButton('Add', categoryForm)),
+    onclick: () => save('settings', s.categories.includes(c) ? { ...s, categories: s.categories.filter(x => x !== c), icons: Object.fromEntries(Object.entries(s.icons).filter(([x]) => x !== c)) } : { ...s, hidden: [...s.hidden, c] }, 'settings', `${c} removed. Past spending keeps it.`, 'trash-2', 'warn') }, 'Remove'), () => categoryForm(c))),
+  '', addButton('Add', () => categoryForm())),
   h('section', { class: 'col tight' }, h('h2', {}, 'Bill reminders'), h('p', { class: 'muted' }, 'When your phone reminds you. Overdue bills remind you every day.'),
     h('fieldset', { class: 'chips', 'aria-label': 'Bill reminders' }, REMIND_CHOICES.map(([n, text]) => h('label', { class: 'chip' }, h('input', { type: 'checkbox', checked: s.remind.includes(n),
       onchange: e => save('settings', { ...s, remind: e.target.checked ? [...s.remind, n].sort((a, b) => b - a) : s.remind.filter(x => x !== n) }, 'settings', e.target.checked ? `Reminder on: ${text.toLowerCase()}.` : `Reminder off: ${text.toLowerCase()}.`, 'receipt-text', 'info') }), text)))),
@@ -568,7 +581,7 @@ function Settings() {
     h('div', { class: 'buttons' }, store.user() && h('button', { onclick: renameForm }, 'Change username'), h('button', { onclick: passwordForm }, 'Change password'), h('button', { onclick: () => {
       const n = store.pendingCount();
       if (n && !confirm(`${plural(n, 'entry').replace('entrys', 'entries')} not synced yet will be lost. Log out anyway?`)) return;
-      tab = 'Home'; people = null; store.logout().then(boot).then(() => toast('You’re logged out.', null, 'check', 'info'));
+      tab = 'Home'; cameFrom = ''; places = {}; people = null; store.logout().then(boot).then(() => toast('You’re logged out.', null, 'check', 'info'));
     } }, 'Log out'))),
     h('div', { class: 'col tight' }, h('h2', {}, 'Clear data'), h('p', { class: 'muted' }, 'Delete one month, a whole year or everything. This can’t be undone.'),
       h('div', { class: 'buttons' }, h('button', { class: 'danger', onclick: clearForm }, 'Clear data'))))];
@@ -656,7 +669,7 @@ const TABS = { Home, Bills, Money, Savings, Settings, People };
 const tabs = () => Object.keys(TABS).filter(t => t !== 'People' || store.user()?.owner);
 const showMonth = m => {
   if (m === month) return;
-  enter = m > month ? 'next' : 'prev'; month = m; render();
+  enter = m > month ? 'next' : 'prev'; month = m; places = {}; render();
   const { received } = summary(store.records(), m);
   toast(`${m === monthOf(today()) ? 'Back to this month' : 'Now showing'}: ${monthName(m)}.${received > 0 ? ` ${money(received)} received.` : ' No money received.'}`, null, 'calendar', 'info');
 };
@@ -678,7 +691,30 @@ function monthPicker() {
   draw(Number(month.slice(0, 4)));
   dialog.showModal();
 }
-function go(to) { if (to === 'People') loadPeople(); if (to !== tab) enter = 'fade'; tab = to; render(); scrollTo(0, 0); }
+// Each screen remembers how far it was scrolled, and the browser's or phone's Back button returns to it.
+let places = {}, cameFrom = '';
+history.scrollRestoration = 'manual';
+function show(place) {
+  if (place.tab === 'People') loadPeople();
+  if (place.tab !== tab) enter = 'fade';
+  tab = place.tab; month = place.month || month; cameFrom = place.cameFrom || '';
+  render(); scrollTo(0, place.y || 0);
+}
+/** `shortcut`: opened from a card on another screen, so it starts at the top and offers a way back. */
+function go(to, shortcut = false) {
+  if (to === tab) return show({ tab });
+  places[tab] = scrollY;
+  history.replaceState({ tab, month, cameFrom, y: scrollY }, '');
+  const next = { tab: to, month, cameFrom: shortcut ? tab : '', y: shortcut ? 0 : places[to] };
+  history.pushState(next, '');
+  show(next);
+}
+addEventListener('popstate', e => {
+  if (!store.loggedIn() || location.hash) return;
+  if (dialog.open) dialog.close();
+  places[tab] = scrollY;
+  show(e.state || { tab: 'Home' });
+});
 function render() {
   document.body.classList.toggle('in', store.loggedIn() && !store.status.loggedOut);
   if (!store.loggedIn() || store.status.loggedOut) {
@@ -695,7 +731,8 @@ function render() {
   root.replaceChildren(...[
     tab === 'People' ? h('header', { class: 'row month' }, h('h1', {}, 'People')) : h('header', { class: 'row month' }, h('h1', {}, h('button', { class: 'pick', 'aria-label': `${monthName(month)}. Choose another month`, onclick: monthPicker }, monthName(month), icon('chevron-right'))), h('div', {}, h('button', { class: 'round', 'aria-label': 'Previous month', onclick: move(-1) }, icon('chevron-left')), h('button', { class: 'round', 'aria-label': 'Next month', disabled: month >= monthOf(today()), onclick: move(1) }, icon('chevron-right')))),
     store.status.text && h('p', { class: 'muted month', role: 'status' }, store.status.text),
-    h('main', { class: `${tab === 'Home' ? 'two' : 'one'} ${enter}` }, [tab === 'Home' && asking > 0 && h('section', { class: 'notice ask' }, h('div', { class: 'row' }, h('strong', {}, `${asking === 1 ? '1 person wants' : `${asking} people want`} to join`), h('button', { class: 'main', onclick: () => go('People') }, 'Review'))), ...TABS[tab](store.records())].filter(Boolean)),
+    cameFrom && h('button', { class: 'back', onclick: () => history.back() }, icon('chevron-left'), `Back to ${cameFrom}`),
+    h('main', { class: `${tab === 'Home' ? 'two' : 'one'} ${enter}` }, [tab === 'Home' && asking > 0 && h('section', { class: 'notice ask' }, h('div', { class: 'row' }, h('strong', {}, `${asking === 1 ? '1 person wants' : `${asking} people want`} to join`), h('button', { class: 'main', onclick: () => go('People', true) }, 'Review'))), ...TABS[tab](store.records())].filter(Boolean)),
     h('nav', { 'aria-label': 'Sections' }, h('img', { class: 'brand', src: '/icon.svg', alt: 'Budget planner' }), tabs().map(t => h('button', { 'aria-current': t === tab ? 'page' : null, onclick: () => go(t) }, icon(TAB_ICONS[t]), t, t === 'People' && asking > 0 && h('span', { class: 'badge', 'aria-label': `${asking} waiting` }, String(asking)))))].filter(Boolean));
   enter = '';
   const next = root.querySelector('.quick')?.elements;

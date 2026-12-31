@@ -29,3 +29,12 @@ test('restore brings back lost entries and keeps newer ones', () => {
   const back = toRestore(now, [rec('same', 1), rec('changed', 2), rec('lost', 3), rec('gone', 5), rec('kept', 6, true)]);
   assert.deepEqual(back.map(r => [r.id, r.data.cents]), [['changed', 2], ['lost', 3], ['gone', 5]]);
 });
+
+test('icons are kept, and a broken one is refused', async () => {
+  const { makeBackup, readBackup } = await import('../public/backup.js');
+  const settings = icons => ({ id: 'settings', type: 'settings', updatedAt: 1, deleted: false, data: { currency: 'PHP', savingsPlan: 0, goalName: '', goalCents: 0, icons } });
+  const bill = icon => ({ id: 'b1', type: 'bill', updatedAt: 1, deleted: false, data: { name: 'TV', cents: 100, due: '2026-12-31', monthly: true, icon } });
+  assert.equal(readBackup(makeBackup([settings({ Pets: 'paw-print' }), bill('tv')])).length, 2);
+  assert.throws(() => readBackup(makeBackup([settings({ Pets: 5 })])));
+  assert.throws(() => readBackup(makeBackup([bill(5)])));
+});

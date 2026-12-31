@@ -20,14 +20,17 @@ import java.time.format.DateTimeFormatter
 data class Palette(
     val bg: Color, val panel: Color, val ink: Color, val muted: Color, val line: Color, val accent: Color, val onAccent: Color, val tile: Color,
     val good: Color, val goodBg: Color, val low: Color, val lowBg: Color, val warn: Color, val warnBg: Color,
-    val bills: Color, val savings: Color, val spent: Color, val free: Color
-)
-private val Light = Palette(Color(0xFFF7F8FB), Color.White, Color(0xFF131A2E), Color(0xFF59627A), Color(0xFFE2E6EF), Color(0xFF2F55E8), Color.White, Color(0xFFE4EAFF),
-    Color(0xFF0B7A4B), Color(0xFFD9F5E6), Color(0xFF8A5A00), Color(0xFFFFF0CC), Color(0xFFC0271D), Color(0xFFFFE5E1),
-    Color(0xFFEE6547), Color(0xFFF0AE14), Color(0xFF7683A3), Color(0xFF17A566))
-private val Dark = Palette(Color(0xFF10141F), Color(0xFF1A2030), Color(0xFFECEFFA), Color(0xFFA3ACC4), Color(0xFF2A3246), Color(0xFF93ABFF), Color(0xFF0E1535), Color(0xFF1D2747),
-    Color(0xFF5FDCA0), Color(0xFF14382A), Color(0xFFF6C044), Color(0xFF3A2E12), Color(0xFFFF9A8F), Color(0xFF42201D),
-    Color(0xFFFF8468), Color(0xFFF6C044), Color(0xFF93A0C0), Color(0xFF3FCF8E))
+    val bills: Color, val savings: Color, val spent: Color, val free: Color, val deep: Color
+) {
+    /** Colors for what sits on the deep green card. */
+    fun onDeep() = copy(panel = Color(0xFF2A6350), ink = Color(0xFFFFFFFF), muted = Color(0xFFCFE5DA), accent = Color(0xFF8DF0BD), good = Color(0xFF8DF0BD), line = Color(0xFF2E5F4C), bills = Color(0xFFFF8468), free = Color(0xFF3FCF8E), savings = Color(0xFFF6C044), spent = Color(0xFF9DB9FF))
+}
+private val Light = Palette(Color(0xFFF5F8F6), Color(0xFFFFFFFF), Color(0xFF0F1F19), Color(0xFF43534B), Color(0xFFDBE4DF), Color(0xFF14624A), Color(0xFFFFFFFF),
+    Color(0xFFE3EFE8), Color(0xFF0A6B41), Color(0xFFD6F3E3), Color(0xFF7A4E00), Color(0xFFFFEDC2), Color(0xFFB3231A), Color(0xFFFFE3DE),
+    Color(0xFFE8593A), Color(0xFFEDA812), Color(0xFF4A72D9), Color(0xFF17A566), Color(0xFF10382B))
+private val Dark = Palette(Color(0xFF0D1512), Color(0xFF17221D), Color(0xFFEEF6F1), Color(0xFFB7C7BE), Color(0xFF2A3932), Color(0xFF74E3B2), Color(0xFF05271B),
+    Color(0xFF1C2F27), Color(0xFF6FE3AD), Color(0xFF143A2B), Color(0xFFF8C954), Color(0xFF3A2E12), Color(0xFFFF9D92), Color(0xFF42201D),
+    Color(0xFFFF8468), Color(0xFFF6C044), Color(0xFF8FB0FF), Color(0xFF3FCF8E), Color(0xFF14402F))
 val LocalPalette = staticCompositionLocalOf { Light }
 
 @OptIn(ExperimentalTextApi::class)

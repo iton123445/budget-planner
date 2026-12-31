@@ -47,6 +47,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -70,7 +71,19 @@ class MainActivity : ComponentActivity() {
 /** "categories" are the user's own, "hidden" the usual ones they removed. */
 fun settingList(records: List<Record>, key: String) = (records.live("settings").firstOrNull()?.data?.get(key) as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
 fun categories(records: List<Record>) = CATEGORIES.keys.toList() - settingList(records, "hidden").toSet() + settingList(records, "categories")
-fun categoryIcon(name: String) = CATEGORIES[name] ?: R.drawable.ic_tag
+/** Icons to pick for a category or bill, with the names read out for them. The website has the same ones. */
+val ICONS = linkedMapOf(
+    "paw-print" to ("Pets" to R.drawable.ic_paw_print), "graduation-cap" to ("School" to R.drawable.ic_graduation_cap), "book-open" to ("Books" to R.drawable.ic_book_open), "car" to ("Car" to R.drawable.ic_car), "fuel" to ("Fuel" to R.drawable.ic_fuel),
+    "plane" to ("Travel" to R.drawable.ic_plane), "gift" to ("Gifts" to R.drawable.ic_gift), "smartphone" to ("Phone" to R.drawable.ic_smartphone), "laptop" to ("Laptop" to R.drawable.ic_laptop), "tv" to ("TV" to R.drawable.ic_tv),
+    "wifi" to ("Internet" to R.drawable.ic_wifi), "zap" to ("Electricity" to R.drawable.ic_zap), "droplet" to ("Water" to R.drawable.ic_droplet), "flame" to ("Gas" to R.drawable.ic_flame), "house" to ("Home" to R.drawable.ic_house),
+    "shirt" to ("Clothes" to R.drawable.ic_shirt), "dumbbell" to ("Gym" to R.drawable.ic_dumbbell), "gamepad-2" to ("Games" to R.drawable.ic_gamepad_2), "coffee" to ("Coffee" to R.drawable.ic_coffee), "baby" to ("Baby" to R.drawable.ic_baby),
+    "heart" to ("Heart" to R.drawable.ic_heart), "pill" to ("Medicine" to R.drawable.ic_pill), "shield" to ("Insurance" to R.drawable.ic_shield), "credit-card" to ("Card" to R.drawable.ic_credit_card), "landmark" to ("Bank" to R.drawable.ic_landmark),
+    "briefcase" to ("Work" to R.drawable.ic_briefcase), "scissors" to ("Haircut" to R.drawable.ic_scissors), "wrench" to ("Repairs" to R.drawable.ic_wrench), "utensils" to ("Food" to R.drawable.ic_utensils), "bus" to ("Transport" to R.drawable.ic_bus),
+    "shopping-bag" to ("Shopping" to R.drawable.ic_shopping_bag), "heart-pulse" to ("Health" to R.drawable.ic_heart_pulse), "party-popper" to ("Fun" to R.drawable.ic_party_popper), "users" to ("Family" to R.drawable.ic_users), "piggy-bank" to ("Savings" to R.drawable.ic_piggy_bank),
+    "wallet" to ("Money" to R.drawable.ic_wallet))
+fun pickedIcon(name: String?): Int? = ICONS[name]?.second
+fun iconNames(records: List<Record>) = (records.live("settings").firstOrNull()?.data?.get("icons") as? JsonObject) ?: JsonObject(emptyMap())
+fun categoryIcon(name: String, records: List<Record>) = pickedIcon((iconNames(records)[name] as? JsonPrimitive)?.contentOrNull) ?: CATEGORIES[name] ?: R.drawable.ic_tag
 val CATEGORIES = linkedMapOf("Food" to R.drawable.ic_utensils, "Transport" to R.drawable.ic_bus, "Shopping" to R.drawable.ic_shopping_bag,
     "Health" to R.drawable.ic_heart_pulse, "Fun" to R.drawable.ic_party_popper, "Family" to R.drawable.ic_users, "Other" to R.drawable.ic_ellipsis)
 private val TABS = linkedMapOf("Home" to R.drawable.ic_house, "Bills" to R.drawable.ic_receipt_text, "Money" to R.drawable.ic_wallet,
@@ -232,7 +245,7 @@ class Actions(val open: (Form) -> Unit, val go: (String) -> Unit, private val mo
     fun spend(cents: Long, category: String, date: String, money: Money) {
         val id = newId()
         Store.put("expense", id, data = buildJsonObject { put("cents", cents); put("category", category); put("note", ""); put("date", date) })
-        say("${money(cents)} spent on $category.${freeNow(date, money)}", categoryIcon(category), Tone.WARN) { removeId(id) }
+        say("${money(cents)} spent on $category.${freeNow(date, money)}", categoryIcon(category, now().values.toList()), Tone.WARN) { removeId(id) }
     }
     fun leftover(month: String, cents: Long, save: Boolean, money: Money) {
         val moved = newId()
@@ -267,6 +280,24 @@ private fun Planner(state: State, status: SyncStatus, greet: Boolean, greeted: (
     val money = remember(records) { Money(records) }
     var tab by rememberSaveable { mutableStateOf("Home") }
     var month by rememberSaveable { mutableStateOf(monthOf(today())) }
+    // Screens visited, as "tab month", so Back returns to them. Each also keeps how far it was scrolled.
+    var trail by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    var cameFrom by rememberSaveable { mutableStateOf("") }
+    val places = rememberSaveableStateHolder()
+    /** [shortcut]: opened from a card on another screen, so it starts at the top and offers a way back. */
+    fun go(to: String, shortcut: Boolean) {
+        if (to == tab) return
+        if (shortcut) places.removeState("$to $month")
+        trail = trail.filter { it.substringBefore(' ') != tab } + "$tab $month"
+        cameFrom = if (shortcut) tab else ""
+        tab = to
+    }
+    fun back() {
+        val last = trail.lastOrNull() ?: "Home $month"
+        trail = trail.dropLast(1)
+        cameFrom = ""
+        tab = last.substringBefore(' '); month = last.substringAfter(' ')
+    }
     var form by remember { mutableStateOf<Form?>(null) }
     var picking by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
@@ -310,7 +341,7 @@ private fun Planner(state: State, status: SyncStatus, greet: Boolean, greeted: (
             }) { Text("Restore") } }, dismissButton = { TextButton({ restoring = null }) { Text("Cancel") } })
     }
     val actions = remember {
-        Actions({ form = it }, { tab = it }, { month }, { month = it }, backup = { saveFile.launch("budget-backup-${today()}.json") },
+        Actions({ form = it }, { go(it, true) }, { month }, { month = it }, backup = { saveFile.launch("budget-backup-${today()}.json") },
             restore = { openFile.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }, clear = { period ->
                 scope.launch {
                     val everywhere = Store.clear { clearing(it, period, today(), JsonObject(settingsOf(emptyList()) + ("currency" to settingsOf(it).getValue("currency")))) }
@@ -324,10 +355,10 @@ private fun Planner(state: State, status: SyncStatus, greet: Boolean, greeted: (
         val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
         LaunchedEffect(Unit) { ask.launch(Manifest.permission.POST_NOTIFICATIONS) }
     }
-    BackHandler(tab != "Home") { tab = "Home" }
+    BackHandler(tab != "Home" || trail.isNotEmpty()) { back() }
 
     Scaffold(snackbarHost = { SnackbarHost(snackbar) { NoteBar(it) } }, bottomBar = {
-        NavigationBar { TABS.forEach { (name, icon) -> NavigationBarItem(tab == name, { tab = name }, { Icon(painterResource(icon), null) }, label = { Text(name, maxLines = 1, fontSize = 11.sp) }) } }
+        NavigationBar { TABS.forEach { (name, icon) -> NavigationBarItem(tab == name, { go(name, false) }, { Icon(painterResource(icon), null) }, label = { Text(name, maxLines = 1, fontSize = 12.sp, letterSpacing = 0.sp, fontWeight = if (tab == name) FontWeight.Bold else FontWeight.Medium) }) } }
     }) { inside ->
         Column(Modifier.padding(inside).consumeWindowInsets(inside).imePadding().fillMaxSize().wrapContentWidth().widthIn(max = 640.dp).fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -339,11 +370,15 @@ private fun Planner(state: State, status: SyncStatus, greet: Boolean, greeted: (
                 IconButton({ actions.showMonth(addMonths(month, 1)) }, enabled = month < monthOf(today())) { Icon(painterResource(R.drawable.ic_chevron_right), "Next month") }
             }
             if (status.text.isNotEmpty()) Text(status.text, Modifier.padding(horizontal = 20.dp, vertical = 4.dp), color = LocalPalette.current.muted)
+            if (cameFrom.isNotEmpty()) TextButton({ back() }, Modifier.padding(start = 8.dp)) {
+                Icon(painterResource(R.drawable.ic_chevron_left), null, Modifier.size(20.dp)); Spacer(Modifier.width(4.dp)); Text("Back to $cameFrom", fontWeight = FontWeight.SemiBold)
+            }
             AnimatedContent(tab to month, Modifier.fillMaxSize(), transitionSpec = {
                 val side = targetState.second.compareTo(initialState.second)
                 if (side == 0) fadeIn() togetherWith fadeOut()
                 else (slideInHorizontally { if (side > 0) it / 4 else -it / 4 } + fadeIn()) togetherWith (slideOutHorizontally { if (side > 0) -it / 4 else it / 4 } + fadeOut())
             }, label = "screen") { (shown, m) ->
+                places.SaveableStateProvider("$shown $m") {
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp, 12.dp, 20.dp, 32.dp)) {
                     when (shown) {
                         "Home" -> home(records, m, money, actions)
@@ -352,6 +387,7 @@ private fun Planner(state: State, status: SyncStatus, greet: Boolean, greeted: (
                         "Savings" -> savings(records, money, actions)
                         else -> settings(records, state.pending.size, state.user, money, actions) { scope.launch { Store.logout() }; android.widget.Toast.makeText(context, "You\u2019re logged out.", android.widget.Toast.LENGTH_SHORT).show() }
                     }
+                }
                 }
             }
         }
@@ -372,7 +408,7 @@ private fun MonthPicker(records: List<Record>, month: String, close: () -> Unit,
     var year by remember { mutableIntStateOf(month.take(4).toInt()) }
     val used = remember(records) { usedMonths(records).toSet() }
     ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp), Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.nestedScroll(KeepSheetStill).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp), Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton({ year-- }, enabled = year > 2000) { Icon(painterResource(R.drawable.ic_chevron_left), "Previous year") }
                 Text("$year", Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -403,6 +439,10 @@ private fun Title(text: String, action: String? = null, onAction: () -> Unit = {
     if (action != null) TextButton(onAction) { Icon(painterResource(R.drawable.ic_plus), null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text(action) }
 }
 
+private fun totalOf(dues: List<Due>, money: Money) = "${money(dues.sumOf { it.cents })} in total for ${plural(dues.size, "bill")}."
+@Composable
+private fun Total(dues: List<Due>, money: Money) = Text(totalOf(dues, money), Modifier.padding(bottom = 4.dp), fontWeight = FontWeight.SemiBold)
+
 @Composable
 private fun Empty(text: String) = Text(text, Modifier.padding(vertical = 8.dp), color = LocalPalette.current.muted)
 
@@ -419,19 +459,22 @@ private fun DateTile(date: String, late: Boolean) {
     val p = LocalPalette.current
     Column(Modifier.size(46.dp).background(if (late) p.warnBg else p.tile, RoundedCornerShape(14.dp)), Arrangement.Center, Alignment.CenterHorizontally) {
         Text("${date.drop(8).toInt()}", color = if (late) p.warn else p.ink, fontWeight = FontWeight.Bold, fontSize = 16.sp, lineHeight = 18.sp)
-        Text(shortMonth(monthOf(date)), color = if (late) p.warn else p.muted, fontSize = 11.sp, lineHeight = 13.sp)
+        Text(shortMonth(monthOf(date)), color = if (late) p.warn else p.muted, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 14.sp)
     }
 }
 
 @Composable
 private fun Entry(modifier: Modifier, tile: @Composable () -> Unit, title: String, sub: String?, amount: String, color: Color, subColor: Color = LocalPalette.current.muted,
-                  onClick: (() -> Unit)? = null, button: (@Composable () -> Unit)? = null) {
+                  onClick: (() -> Unit)? = null, icon: Int? = null, button: (@Composable () -> Unit)? = null) {
     Row(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).then(if (onClick != null) Modifier.clickable(onClickLabel = "Edit $title", onClick = onClick) else Modifier)
         .padding(vertical = 10.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
         tile()
         Column(Modifier.weight(1f)) {
-            Text(title, fontWeight = FontWeight.SemiBold)
-            if (!sub.isNullOrEmpty()) Text(sub, color = subColor, style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (icon != null) Icon(painterResource(icon), null, Modifier.size(20.dp), tint = LocalPalette.current.accent)
+                Text(title, fontWeight = FontWeight.SemiBold)
+            }
+            if (!sub.isNullOrEmpty()) Text(sub, color = subColor, fontSize = 15.sp, lineHeight = 21.sp)
         }
         Column(horizontalAlignment = Alignment.End) {
             if (amount.isNotEmpty()) Text(amount, color = color, fontWeight = FontWeight.Bold, maxLines = 1)
@@ -459,16 +502,20 @@ private fun BigNumber(cents: Long, money: Money, color: Color) {
 @Composable
 private fun Hero(color: Color, content: @Composable ColumnScope.() -> Unit) {
     val bg by animateColorAsState(color, tween(400), label = "hero")
-    Column(Modifier.fillMaxWidth().background(bg, RoundedCornerShape(28.dp)).padding(24.dp), Arrangement.spacedBy(16.dp), content = content)
+    val p = LocalPalette.current
+    val inside = if (color == p.deep) p.onDeep() else p
+    CompositionLocalProvider(LocalPalette provides inside, LocalContentColor provides inside.ink) {
+        Column(Modifier.fillMaxWidth().background(bg, RoundedCornerShape(28.dp)).padding(24.dp), Arrangement.spacedBy(16.dp), content = content)
+    }
 }
 
 @Composable
-fun CategoryChips(chosen: String, names: List<String>, add: (() -> Unit)? = null, choose: (String) -> Unit) {
+fun CategoryChips(chosen: String, names: List<String>, records: List<Record>, add: (() -> Unit)? = null, choose: (String) -> Unit) {
     val p = LocalPalette.current
     @OptIn(ExperimentalLayoutApi::class)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         names.forEach { name ->
-            FilterChip(chosen == name, { choose(name) }, { Text(name) }, leadingIcon = { Icon(painterResource(categoryIcon(name)), null, Modifier.size(18.dp)) }, shape = RoundedCornerShape(50),
+            FilterChip(chosen == name, { choose(name) }, { Text(name) }, leadingIcon = { Icon(painterResource(categoryIcon(name, records)), null, Modifier.size(18.dp)) }, shape = RoundedCornerShape(50),
                 colors = FilterChipDefaults.filterChipColors(selectedContainerColor = p.ink, selectedLabelColor = p.bg, selectedLeadingIconColor = p.bg))
         }
         if (add != null) AssistChip(add, { Text("New category") }, leadingIcon = { Icon(painterResource(R.drawable.ic_plus), null, Modifier.size(18.dp)) }, shape = RoundedCornerShape(50),
@@ -482,7 +529,7 @@ private fun BillEntry(d: Due, records: List<Record>, money: Money, actions: Acti
     val late = d.paidOn == null && d.due!! < today()
     val bill = records.live("bill").find { it.id == d.billId }
     Entry(modifier, { if (d.paidOn != null) IconTile(R.drawable.ic_check, true) else DateTile(d.due!!, late) }, d.name, dueText(d), money(d.cents),
-        if (d.paidOn != null) p.good else if (late) p.warn else p.ink, if (late) p.warn else p.muted, bill?.let { { actions.open(Form.Bill(it)) } }) {
+        if (d.paidOn != null) p.good else if (late) p.warn else p.ink, if (late) p.warn else p.muted, bill?.let { { actions.open(Form.Bill(it)) } }, pickedIcon(bill?.str("icon"))) {
         if (d.paidOn == null) SmallButton("Paid", "Mark ${d.name} as paid") { actions.togglePaid(d, money) }
         else SmallButton("Undo", "Undo payment for ${d.name}", false) { actions.togglePaid(d, money) }
     }
@@ -527,7 +574,7 @@ private fun LazyListScope.home(records: List<Record>, month: String, money: Mone
     item("free") {
         val p = LocalPalette.current
         val low = s.free >= 0 && s.free < maxOf(1L, s.received + s.carried) * 0.15
-        val (bg, ink) = if (s.free < 0) p.warnBg to p.warn else if (low) p.lowBg to p.low else p.goodBg to p.good
+        val (bg, ink) = if (s.free < 0) p.warnBg to p.warn else if (low) p.lowBg to p.low else p.deep to p.onDeep().good
         val saved = s.saved + s.reserve
         Hero(bg) {
             Column {
@@ -536,15 +583,16 @@ private fun LazyListScope.home(records: List<Record>, month: String, money: Mone
                 Text(if (s.free < 0) "Your bills, savings and spending add up to more than you\u2019ve received."
                     else "Out of ${money(s.received)} received" + (if (s.carried != 0L) " and ${money(s.carried)} carried over" else "") + ".")
             }
-            SplitBar(listOf(p.bills to s.bills, p.savings to saved, p.spent to s.spent, p.free to s.free))
+            val bar = LocalPalette.current
+            SplitBar(listOf(bar.bills to s.bills, bar.savings to saved, bar.spent to s.spent, bar.free to s.free))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Key(p.bills, "Bills", money(s.bills)) { actions.go("Bills") }
-                    Key(p.savings, "Savings", money(saved)) { actions.go("Savings") }
+                    Key(bar.bills, "Bills", money(s.bills)) { actions.go("Bills") }
+                    Key(bar.savings, "Savings", money(saved)) { actions.go("Savings") }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Key(p.spent, "Spent", money(s.spent)) { actions.go("Money") }
-                    Key(p.free, "Free", money(maxOf(0, s.free)), null)
+                    Key(bar.spent, "Spent", money(s.spent)) { actions.go("Money") }
+                    Key(bar.free, "Free", money(maxOf(0, s.free)), null)
                 }
             }
             if (s.expected > 0) Text("${money(s.expected)} more is expected this month. It isn\u2019t counted yet.")
@@ -573,7 +621,7 @@ private fun LazyListScope.home(records: List<Record>, month: String, money: Mone
         }
         val focus = LocalFocusManager.current
         Title("Log spending")
-        CategoryChips(category, names, { actions.open(Form.Category) }) { category = it }
+        CategoryChips(category, names, records, { actions.open(Form.Category()) }) { category = it }
         Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             OutlinedTextField(amount, { amount = it.take(15); bad = false }, Modifier.weight(1f).testTag("amount"), label = { Text("Amount") }, singleLine = true, isError = bad, shape = RoundedCornerShape(12.dp),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
@@ -592,13 +640,25 @@ private fun LazyListScope.home(records: List<Record>, month: String, money: Mone
     item("bills-title") { Title("Bills to pay", "Add bill") { actions.open(Form.Bill(null)) } }
     val coming = billsFor(records, month).filter { it.paidOn == null }
     if (coming.isEmpty()) item("no-bills") { Empty("Nothing left to pay this month.") }
+    else item("coming-total") { Total(coming, money) }
     items(coming, { "${it.billId}:${it.month}" }) { BillEntry(it, records, money, actions, Modifier.animateItem()) }
+    val later = if (current) upcomingBills(records, month) else emptyList()
+    if (later.isNotEmpty()) item("later") {
+        val p = LocalPalette.current
+        Row(Modifier.animateItem().padding(top = 16.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(p.tile).clickable { actions.go("Bills") }.padding(20.dp, 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Coming up later", fontWeight = FontWeight.SemiBold)
+                Text(totalOf(later, money), color = p.muted, fontSize = 15.sp)
+            }
+            Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.size(22.dp), tint = p.accent)
+        }
+    }
 }
 
 @Composable
 private fun RowScope.Key(color: Color, name: String, amount: String, onClick: (() -> Unit)?) {
     val shape = RoundedCornerShape(14.dp)
-    Column(Modifier.weight(1f).clip(shape).background(LocalPalette.current.panel.copy(alpha = .65f)).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(12.dp, 10.dp)) {
+    Column(Modifier.weight(1f).clip(shape).background(LocalPalette.current.panel.copy(alpha = .75f)).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(12.dp, 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(10.dp).background(color, RoundedCornerShape(3.dp)))
             Text(name, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium)
@@ -627,7 +687,7 @@ private fun PlanEntry(plan: Plan, records: List<Record>, money: Money, actions: 
     val bill = records.live("bill").find { it.id == plan.billId }
     val part by animateFloatAsState(plan.paid.toFloat() / plan.of, tween(700), label = "plan")
     Column(modifier) {
-        Entry(Modifier, { IconTile(if (plan.left > 0) R.drawable.ic_receipt_text else R.drawable.ic_check, plan.left == 0) }, plan.name,
+        Entry(Modifier, { IconTile(if (plan.left > 0) pickedIcon(bill?.str("icon")) ?: R.drawable.ic_receipt_text else R.drawable.ic_check, plan.left == 0) }, plan.name,
             if (plan.left > 0) "${plan.paid} of ${plan.of} paid, ${plural(plan.left, "month")} left. Last one ${dayName(plan.last)}, ${plan.last.take(4)}." else "All ${plan.of} paid. Well done!",
             if (plan.left > 0) money(plan.cents) else "Done", if (plan.left > 0) p.ink else p.good, onClick = bill?.let { { actions.open(Form.Bill(it)) } },
             button = if (plan.left > 0) ({ Text("left to pay", color = p.muted, style = MaterialTheme.typography.bodySmall) }) else null)
@@ -646,7 +706,7 @@ private fun LazyListScope.bills(records: List<Record>, month: String, money: Mon
     if (running.isNotEmpty()) item("plans-title") { Title("Payment plans") }
     items(running, { "plan-${it.billId}" }) { PlanEntry(it, records, money, actions, Modifier.animateItem()) }
     val next = if (month == monthOf(today())) upcomingBills(records, month) else emptyList()
-    if (next.isNotEmpty()) item("next-title") { Title("Coming up") }
+    if (next.isNotEmpty()) item("next-title") { Title("Coming up"); Total(next, money) }
     items(next, { "next-${it.billId}:${it.month}" }) { BillEntry(it, records, money, actions, Modifier.animateItem()) }
 }
 
@@ -656,10 +716,10 @@ private fun LazyListScope.moneyScreen(records: List<Record>, month: String, mone
     val spent = records.live("expense").filter { monthOf(it.date) == month }.sortedByDescending { it.date }
     if (salary.count > 0 || records.live("payday").isNotEmpty()) item("salary") {
         val p = LocalPalette.current
-        Hero(p.goodBg) {
+        Hero(p.deep) {
             Column {
                 Text("Salary this month", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                BigNumber(salary.received + salary.expected, money, p.good)
+                BigNumber(salary.received + salary.expected, money, p.onDeep().good)
                 Text("${plural(salary.count, "payday")}: ${money(salary.received)} received, ${money(salary.expected)} still to come.")
             }
             SalaryChart(records, month, money, actions)
@@ -677,14 +737,14 @@ private fun LazyListScope.moneyScreen(records: List<Record>, month: String, mone
     if (spent.isNotEmpty()) {
         item("by-title") { Title("Spending by category") }
         items(spent.map { it.str("category") }.distinct().map { c -> c to spent.filter { it.str("category") == c }.sumOf { it.cents } }.filter { it.second > 0 }.sortedByDescending { it.second }, { "by-" + it.first }) { (name, cents) ->
-            Entry(Modifier.animateItem(), { IconTile(categoryIcon(name)) }, name, null, money(cents), LocalPalette.current.ink)
+            Entry(Modifier.animateItem(), { IconTile(categoryIcon(name, records)) }, name, null, money(cents), LocalPalette.current.ink)
         }
     }
     item("spent-title") { Title("Spending") }
     if (spent.isEmpty()) item("no-spent") { Empty("No spending this month. Log it from Home.") }
     items(spent, { it.id }) { r ->
         val note = r.str("note")
-        Entry(Modifier.animateItem(), { IconTile(categoryIcon(r.str("category"))) }, note.ifEmpty { r.str("category") },
+        Entry(Modifier.animateItem(), { IconTile(categoryIcon(r.str("category"), records)) }, note.ifEmpty { r.str("category") },
             (if (note.isEmpty()) "" else r.str("category") + ", ") + dayName(r.date), money.signed(-r.cents), LocalPalette.current.warn, onClick = { actions.open(Form.Expense(r)) })
     }
 }
@@ -755,14 +815,14 @@ private fun LazyListScope.settings(records: List<Record>, pending: Int, user: Us
         Entry(Modifier.animateItem(), { IconTile(R.drawable.ic_wallet, true) }, r.str("name"), "${scheduleText(r)}. Reminder ${if (r.flag("notify")) "on" else "off"}.", money(r.cents),
             LocalPalette.current.ink, onClick = { actions.open(Form.Payday(r)) })
     }
-    item("categories-title") { Title("Spending categories", "Add") { actions.open(Form.Category) } }
+    item("categories-title") { Title("Spending categories", "Add") { actions.open(Form.Category()) } }
     val names = categories(records)
     items(names, { "category-$it" }) { name ->
-        Entry(Modifier.animateItem(), { IconTile(categoryIcon(name)) }, name, null, "", LocalPalette.current.ink, button = if (names.size == 1) null else ({
+        Entry(Modifier.animateItem(), { IconTile(categoryIcon(name, records)) }, name, null, "", LocalPalette.current.ink, onClick = { actions.open(Form.Category(name)) }, button = if (names.size == 1) null else ({
             TextButton({
                 val own = settingList(records, "categories")
                 actions.save("settings", "settings", "$name removed. Past spending keeps it.", R.drawable.ic_trash_2,
-                    if (name in own) withList(records, "categories", own - name) else withList(records, "hidden", settingList(records, "hidden") + name), Tone.WARN)
+                    if (name in own) JsonObject(withList(records, "categories", own - name) + ("icons" to JsonObject(iconNames(records) - name))) else withList(records, "hidden", settingList(records, "hidden") + name), Tone.WARN)
             }, Modifier.semantics { contentDescription = "Remove $name" }) { Text("Remove", color = LocalPalette.current.warn) }
         }))
     }

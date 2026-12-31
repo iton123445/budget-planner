@@ -94,7 +94,9 @@ class PlannerTest {
         app.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("New category"))
         app.onNodeWithText("New category").performClick()
         app.onNode(hasText("Name") and hasSetTextAction()).performTextInput("Pets")
-        app.onNode(hasText("Add") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
+        app.onNodeWithContentDescription("Pets").performScrollTo().performClick()
+        picture("icons")
+        app.onNode(hasText("Add") and hasClickAction() and hasAnyAncestor(isDialog())).performScrollTo().performClick()
         waitFor(hasText("Pets added to your categories", substring = true))
         gone("added to your categories")
         app.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("amount"))
@@ -123,6 +125,14 @@ class PlannerTest {
         picture("plan")
         openTab("Home")
         picture("cheer")
+        app.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Coming up later"))
+        picture("later")
+        app.onNodeWithText("Coming up later").performClick()
+        waitFor(hasText("Back to Home"))
+        picture("back")
+        app.onNodeWithText("Back to Home").performClick()
+        waitFor(hasText("Coming up later")) // Still scrolled to where it was.
+        app.onNodeWithText("Coming up later").assertIsDisplayed()
         app.waitUntil(30_000) { Store.state.value.pending.isEmpty() }
         val saved = Store.state.value.records.values.toList()
 
