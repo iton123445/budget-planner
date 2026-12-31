@@ -116,7 +116,7 @@ class PlannerTest {
         app.onNodeWithText("Save").performScrollTo().performClick()
         waitFor(hasText("for 8 months", substring = true))
         gone("for 8 months")
-        app.onNodeWithContentDescription("Mark Phone as paid").performClick()
+        app.onAllNodesWithContentDescription("Mark Phone as paid").onFirst().performClick()
         waitFor(hasText("7 months left. Keep it up!", substring = true))
         gone("Keep it up!")
         waitFor(hasText("1 of 8 paid", substring = true))
