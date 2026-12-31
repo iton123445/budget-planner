@@ -141,5 +141,28 @@ class PlannerTest {
         Store.restore(saved)
         app.waitUntil(30_000) { Store.state.value.pending.isEmpty() }
     }
+
+    /** Scrolling past the end of a form must not move the form. */
+    @Test fun test3FormStaysStill() {
+        waitFor(hasTestTag("big"))
+        openTab("Bills")
+        app.onNodeWithText("Add bill").performClick()
+        app.onNodeWithText("For a number of months").performScrollTo().performClick()
+        app.onNode(hasText("Months to pay") and hasSetTextAction()).performScrollTo().performClick()
+        app.waitForIdle()
+        val save = app.onNodeWithText("Save")
+        val form = app.onNode(hasScrollAction() and hasAnyDescendant(hasText("Save")))
+        repeat(3) { form.performTouchInput { swipeUp(durationMillis = 80) }; app.waitForIdle() }
+        val seen = mutableListOf<Int>()
+        app.mainClock.autoAdvance = false
+        repeat(4) {
+            form.performTouchInput { swipeUp(durationMillis = 60) }
+            repeat(25) { app.mainClock.advanceTimeByFrame(); seen += save.fetchSemanticsNode().positionOnScreen.y.toInt() }
+        }
+        app.mainClock.autoAdvance = true
+        picture("form-scrolled")
+        println("Save button heights: ${seen.distinct()}")
+        assertTrue("Save moved: ${seen.distinct()}", seen.max() - seen.min() <= 2)
+    }
     private fun openTab(name: String) { app.onNode(hasText(name) and hasClickAction() and isSelectable()).performClick(); app.waitForIdle() }
 }
