@@ -81,11 +81,11 @@ export function restore(saved) {
   return back.length;
 }
 
-/** Erases every entry here and in the account. Empty deleted ones stay behind so other devices delete theirs too. False when the account is still to follow. */
-export async function clear(settings) {
+/** Erases what `make` picks, here and in the account. Empty deleted entries stay behind so other devices delete theirs too. False when the account is still to follow. */
+export async function clear(make) {
   await sync();
-  putAll([...records().filter(r => r.type !== 'settings' && !(r.deleted && !Object.keys(r.data).length)).map(r => ({ type: r.type, id: r.id, data: {}, deleted: true })),
-    { type: 'settings', id: 'settings', data: settings, deleted: false }]);
+  const entries = make(records());
+  if (entries.length) putAll(entries);
   await sync();
   return !state.pending.length;
 }

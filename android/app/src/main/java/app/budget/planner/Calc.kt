@@ -18,7 +18,7 @@ data class Record(val id: String, val type: String, val updatedAt: Long = 0, val
     val date get() = str("date")
 }
 
-data class Due(val billId: String, val month: String, val name: String, val due: String?, val cents: Long, val paidOn: String?, val paymentId: String?, val part: Int = 0, val of: Int = 0)
+data class Due(val billId: String, val month: String, val name: String, val due: String?, val cents: Long, val paidOn: String?, val paymentId: String?, val part: Int = 0, val of: Int = 0, val skipped: Boolean = false)
 data class Plan(val billId: String, val name: String, val each: Long, val paid: Int, val of: Int, val cents: Long, val last: String, val finishedOn: String?) {
     val left get() = of - paid
 }
@@ -41,16 +41,17 @@ private fun onDay(month: String, day: Int) = YearMonth.parse(month).let { it.atD
 
 fun List<Record>.live(type: String) = filter { it.type == type && !it.deleted }
 
+private fun Record.every() = maxOf(1, num("every").toInt())
 private fun duesUntil(records: List<Record>, month: String, bills: List<Record> = records.live("bill")): List<Due> {
     val payments = records.live("payment").flatMap { listOf("${it.str("billId")}:${it.str("month")}" to it, it.str("billId") to it) }.toMap()
     return bills.flatMap { b ->
         val first = monthOf(b.str("due"))
         val day = b.str("due").drop(8).toInt()
-        val months = if (b.flag("monthly")) generateSequence(first) { addMonths(it, 1) } else sequenceOf(first)
+        val months = if (b.flag("monthly")) generateSequence(first) { addMonths(it, b.every()) } else sequenceOf(first)
         val of = if (b.flag("monthly")) b.num("months").toInt() else 0
         (if (of > 0) months.take(of) else months).takeWhile { it <= month }.mapIndexed { i, m ->
             val p = payments[if (b.flag("monthly")) "${b.id}:$m" else b.id]
-            Due(b.id, m, b.str("name"), onDay(m, day), p?.cents ?: b.cents, p?.str("paidOn"), p?.id, i + 1, of)
+            Due(b.id, m, b.str("name"), onDay(m, day), p?.cents ?: b.cents, p?.str("paidOn"), p?.id, i + 1, of, p?.flag("skipped") == true)
         }.toList()
     }
 }
@@ -87,9 +88,9 @@ fun cheer(records: List<Record>, now: String, money: (Long) -> String): String? 
 
 /** Bills to show for a month: due in it, still unpaid from before, or paid during it. */
 fun billsFor(records: List<Record>, month: String): List<Due> {
-    val dues = duesUntil(records, month).filter { monthOf(it.due!!) == month || it.paidOn == null || monthOf(it.paidOn) == month }
+    val dues = duesUntil(records, month).filter { !it.skipped && (monthOf(it.due!!) == month || it.paidOn == null || monthOf(it.paidOn) == month) }
     val shown = dues.mapNotNull { it.paymentId }.toSet()
-    val others = records.live("payment").filter { it.id !in shown && monthOf(it.str("paidOn")) == month }
+    val others = records.live("payment").filter { it.id !in shown && !it.flag("skipped") && monthOf(it.str("paidOn")) == month }
         .map { Due(it.str("billId"), it.str("month"), it.str("name"), null, it.cents, it.str("paidOn"), it.id) }
     return (dues + others).sortedWith(compareBy({ it.paidOn != null }, { it.due ?: "" }))
 }
@@ -148,7 +149,7 @@ fun upcomingBills(records: List<Record>, month: String): List<Due> {
         val first = monthOf(b.str("due"))
         val m = maxOf(first, next)
         if (!b.flag("monthly") && first <= month) emptyList()
-        else duesUntil(records, m, listOf(b)).filter { it.month == m && it.paidOn == null }
+        else duesUntil(records, addMonths(m, b.every() - 1), listOf(b)).filter { it.month >= m }.take(1).filter { it.paidOn == null }
     }.sortedBy { it.due }
 }
 
@@ -175,10 +176,40 @@ fun summary(records: List<Record>, month: String): Summary {
     )
 }
 
-/** Bills to notify about today: 3 days before, 1 day before, on the day, and every day while overdue. */
+val REMIND = listOf(3, 1, 0)
+fun remindDays(records: List<Record>) = records.live("settings").firstOrNull()?.takeIf { it.data["remind"] is JsonArray }?.ints("remind") ?: REMIND
+/** Bills to notify about today: on the chosen days before (0 is the day itself), and every day while overdue. */
 fun reminders(records: List<Record>, now: String): List<Pair<Due, Int>> =
     duesUntil(records, addMonths(monthOf(now), 1)).filter { it.paidOn == null }
-        .map { it to daysBetween(now, it.due!!) }.filter { (_, days) -> days <= 1 || days == 3 }.sortedBy { it.first.due }
+        .map { it to daysBetween(now, it.due!!) }.filter { (_, days) -> days < 0 || days in remindDays(records) }.sortedBy { it.first.due }
+
+private fun Record.day() = date.ifEmpty { str("paidOn") }
+/** Months with entries, newest first. */
+fun usedMonths(records: List<Record>) = records.filter { !it.deleted && !it.flag("skipped") }.map { it.day() }.filter { it.isNotEmpty() }.map(::monthOf).distinct().sortedDescending()
+
+/**
+ * What to change to erase a month ("2027-01"), a year ("2027") or, without a period, everything. Erased entries become empty deleted ones.
+ * Within a period, bills still to pay stay. A repeating bill's payment becomes a hidden one of 0, so that month doesn't turn overdue again.
+ */
+fun clearing(records: List<Record>, period: String?, now: String, settings: JsonObject): List<Record> {
+    fun gone(r: Record) = Record(r.id, r.type, 0, true, JsonObject(emptyMap()))
+    val full = records.filter { !it.deleted || it.data.isNotEmpty() }
+    if (period == null) return full.filter { it.type != "settings" }.map(::gone) + Record("settings", "settings", 0, false, settings)
+    val known = records.map { it.id }.toSet()
+    val bills = records.live("bill").associateBy { it.id }
+    val months = (if (period.length == 7) listOf(period) else (1..12).map { "$period-" + "$it".padStart(2, '0') }).filter { it <= monthOf(now) }
+    val stored = full.filter { it.day().startsWith(period) }.flatMap { r ->
+        val bill = bills[r.str("billId")]
+        when {
+            r.type != "payment" || r.deleted || bill == null -> listOf(gone(r))
+            !bill.flag("monthly") -> listOf(gone(r), gone(bill))
+            r.flag("skipped") -> emptyList()
+            else -> listOf(Record(r.id, r.type, 0, false, JsonObject(r.data + mapOf("name" to JsonPrimitive(""), "cents" to JsonPrimitive(0), "skipped" to JsonPrimitive(true)))))
+        }
+    }
+    // Salary days nobody recorded would otherwise show up as expected again.
+    return stored + months.flatMap { incomeFor(records, it) }.filter { it.id !in known && it.date <= now }.map(::gone)
+}
 
 fun leftoverPrompt(records: List<Record>, now: String): Leftover? {
     val month = addMonths(monthOf(now), -1)

@@ -10,14 +10,13 @@ class CalcTest {
     private fun JsonObject.text(key: String) = getValue(key).jsonPrimitive.content
 
     @Test fun sharedCases() {
-        assertTrue(cases.size >= 13)
+        assertTrue(cases.size >= 15)
         for (c in cases) {
             val name = c.text("name")
             val records = c.getValue("records").jsonArray.map { Json.decodeFromJsonElement<Record>(it) }
-            val s = summary(records, c.text("month"))
-            val actual = mapOf("carried" to s.carried, "received" to s.received, "expected" to s.expected, "bills" to s.bills, "unpaid" to s.unpaid,
-                "saved" to s.saved, "reserve" to s.reserve, "spent" to s.spent, "free" to s.free, "leftover" to s.leftover, "savingsTotal" to s.savingsTotal)
-            assertEquals(name, c.getValue("summary").jsonObject.mapValues { it.value.jsonPrimitive.long }, actual)
+            fun numbers(all: List<Record>) = summary(all, c.text("month")).let { s -> mapOf("carried" to s.carried, "received" to s.received, "expected" to s.expected, "bills" to s.bills, "unpaid" to s.unpaid,
+                "saved" to s.saved, "reserve" to s.reserve, "spent" to s.spent, "free" to s.free, "leftover" to s.leftover, "savingsTotal" to s.savingsTotal) }
+            assertEquals(name, c.getValue("summary").jsonObject.mapValues { it.value.jsonPrimitive.long }, numbers(records))
             val now = c.text("today")
             assertEquals(name, c.getValue("reminders").jsonArray.map { it.jsonObject }.map { Triple(it.text("name"), it.text("due"), it.getValue("days").jsonPrimitive.int) },
                 reminders(records, now).map { (d, days) -> Triple(d.name, d.due, days) })
@@ -26,6 +25,17 @@ class CalcTest {
             assertEquals(name, c.getValue("cheer").jsonPrimitive.contentOrNull, cheer(records, now) { "$it" })
             c["plans"]?.let { list -> assertEquals(name, list.jsonArray.map { it.jsonObject }.map { p -> listOf(p.text("name"), p.text("paid"), p.text("of"), p.text("left"), p.text("cents"), p.text("last")) },
                 plans(records).map { listOf(it.name, "${it.paid}", "${it.of}", "${it.left}", "${it.cents}", it.last) }) }
+            c["clear"]?.jsonObject?.let { want ->
+                val none = JsonObject(emptyMap())
+                val changed = clearing(records, want.text("period"), c.text("today"), none)
+                fun ids(key: String) = want.getValue(key).jsonArray.map { it.jsonPrimitive.content }
+                assertEquals(name, ids("gone"), changed.filter { it.deleted && it.data.isEmpty() }.map { it.id }.sorted())
+                assertEquals(name, ids("skipped"), changed.filter { !it.deleted }.map { it.id }.sorted())
+                val after = (records.associateBy { it.id } + changed.associateBy { it.id }).values.toList()
+                assertEquals(name, want.getValue("summary").jsonObject.mapValues { it.value.jsonPrimitive.long }, numbers(after))
+                assertEquals(name, emptyList<Record>(), clearing(after, want.text("period"), c.text("today"), none))
+                assertTrue(name, clearing(records, null, c.text("today"), none).all { it.data.isEmpty() && it.deleted == (it.type != "settings") })
+            }
             val salary = c["salary"]?.jsonObject ?: continue
             assertEquals(name, Salary(salary.getValue("received").jsonPrimitive.long, salary.getValue("expected").jsonPrimitive.long, salary.getValue("count").jsonPrimitive.int),
                 salaryFor(records, c.text("month")))

@@ -111,6 +111,7 @@ button.key:hover { background: var(--panel); }
 .end { display: flex; align-items: center; justify-content: flex-end; gap: .75rem; font-weight: 650; }
 .empty { padding: 1rem 0 0; color: var(--muted); }
 .cheer { display: flex; align-items: center; gap: .75rem; margin: 0; padding: 1rem 1.25rem; border-radius: 20px; background: var(--hero); font-weight: 600; } .cheer .icon { flex: none; color: var(--accent); }
+.plan .end { flex-direction: column; align-items: flex-end; gap: 0; }
 .plan .goal { height: 8px; margin-top: .5rem; }
 .goal { height: 14px; border-radius: 7px; background: var(--track); overflow: hidden; }
 .goal span { display: block; height: 100%; border-radius: 7px; background: var(--savings); }

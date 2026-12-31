@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { summary, reminders, leftoverPrompt, parseCents, paydayReminders, dueIncome, salaryFor, upcomingBills, plans, cheer } from '../public/calc.js';
+import { summary, reminders, leftoverPrompt, parseCents, paydayReminders, dueIncome, salaryFor, upcomingBills, plans, cheer, clearing } from '../public/calc.js';
 
 const cases = JSON.parse(readFileSync(new URL('../../shared/cases.json', import.meta.url)));
 for (const c of cases) test(c.name, () => {
@@ -11,6 +11,16 @@ for (const c of cases) test(c.name, () => {
   if (c.upcoming) assert.deepEqual(upcomingBills(c.records, c.month).map(d => d.due), c.upcoming);
   assert.equal(cheer(c.records, c.today, String), c.cheer);
   if (c.plans) assert.deepEqual(plans(c.records).map(({ name, paid, of, left, cents, last }) => ({ name, paid, of, left, cents, last })), c.plans);
+  if (c.clear) {
+    const changed = clearing(c.records, c.clear.period, c.today, null), ids = f => changed.filter(f).map(r => r.id).sort();
+    assert.deepEqual(ids(r => r.deleted && !Object.keys(r.data).length), c.clear.gone);
+    assert.deepEqual(ids(r => !r.deleted), c.clear.skipped);
+    const after = [...new Map([...c.records, ...changed].map(r => [r.id, r])).values()];
+    assert.deepEqual(summary(after, c.month), c.clear.summary);
+    assert.deepEqual(clearing(after, c.clear.period, c.today, null), []);
+    const all = clearing(c.records, null, c.today, { currency: 'PHP' });
+    assert.ok(all.every(r => r.type === 'settings' ? r.data.currency === 'PHP' : r.deleted && !Object.keys(r.data).length));
+  }
   if (!c.salary) return;
   assert.deepEqual(paydayReminders(c.records, c.today).map(r => ({ name: r.data.name, date: r.data.date })), c.paydays);
   assert.deepEqual(dueIncome(c.records, c.today).map(r => r.data.date), c.due);

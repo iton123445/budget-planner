@@ -1,7 +1,7 @@
 import * as store from './store.js';
 import { makeBackup, readBackup } from './backup.js';
 import icons from './icons.js';
-import { summary, incomeFor, dueIncome, salaryFor, upcomingBills, billsFor, plans, cheer, leftoverPrompt, parseCents, live, today, monthOf, addMonths, lastDay, daysBetween } from './calc.js';
+import { summary, incomeFor, dueIncome, salaryFor, upcomingBills, billsFor, plans, cheer, usedMonths, clearing, REMIND, leftoverPrompt, parseCents, live, today, monthOf, addMonths, lastDay, daysBetween } from './calc.js';
 
 const root = document.getElementById('app'), dialog = document.getElementById('dialog');
 const CATEGORY_ICONS = { Food: 'utensils', Transport: 'bus', Shopping: 'shopping-bag', Health: 'heart-pulse', Fun: 'party-popper', Family: 'users', Other: 'ellipsis' };
@@ -36,9 +36,11 @@ function icon(name) {
   return svg;
 }
 
-const settings = () => ({ currency: 'USD', savingsPlan: 0, goalName: '', goalCents: 0, categories: [], ...live(store.records(), 'settings')[0]?.data });
+const settings = () => ({ currency: 'USD', savingsPlan: 0, goalName: '', goalCents: 0, categories: [], hidden: [], remind: REMIND, ...live(store.records(), 'settings')[0]?.data });
 const money = cents => new Intl.NumberFormat(undefined, { style: 'currency', currency: settings().currency, currencyDisplay: 'narrowSymbol' }).format(cents / 100);
 const signed = cents => (cents > 0 ? '+' : cents < 0 ? '−' : '') + money(Math.abs(cents));
+/** The categories to choose from: the usual ones that aren't removed, then the user's own. */
+const categories = (s = settings()) => [...CATEGORIES.filter(c => !s.hidden.includes(c)), ...s.categories];
 const plainAmount = cents => cents ? (cents / 100).toFixed(2) : '';
 const monthName = m => new Date(m + '-01T00:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
 const dayName = d => new Date(d + 'T00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
@@ -180,11 +182,11 @@ function paydayForm(r) {
 }
 function billForm(r) {
   const d = r?.data || { name: '', cents: 0, due: dateFor(), monthly: true };
-  const now = !d.monthly ? 'once' : d.months ? 'months' : 'always';
+  const now = !d.monthly ? 'once' : d.months ? 'months' : String(d.every || 1);
   const count = h('div', { class: 'col tight', hidden: now !== 'months' }, field('Months to pay', 'months', { type: 'number', inputMode: 'numeric', min: 1, max: 360, value: d.months || '', placeholder: '8' }),
     h('p', { class: 'muted' }, r ? 'Counted from the first due date.' : 'Already started? Use your next due date and the months you have left.'));
   const repeat = h('select', { name: 'repeat', onchange: e => { count.hidden = e.target.value !== 'months'; } },
-    [['always', 'Every month'], ['months', 'For a number of months'], ['once', 'Just once']].map(([value, text]) => h('option', { value, selected: value === now }, text)));
+    [['1', 'Every month'], ['months', 'For a number of months'], ['2', 'Every 2 months'], ['3', 'Every 3 months'], ['6', 'Every 6 months'], ['12', 'Every year'], ['once', 'Just once']].map(([value, text]) => h('option', { value, selected: value === now }, text)));
   openForm(r ? 'Edit bill' : 'Add bill', [
     field('Name', 'name', { value: d.name, required: true, maxLength: 80, placeholder: 'Internet' }), amount('Amount', 'cents', d.cents),
     field(r ? 'First due date' : 'Due date', 'due', { type: 'date', value: d.due, required: true }),
@@ -194,14 +196,14 @@ function billForm(r) {
     const cents = parseCents(v.cents); if (!cents) return BAD_AMOUNT;
     const name = v.name.trim() || 'Bill', months = v.repeat === 'months' ? Number(v.months) : 0;
     if (v.repeat === 'months' && !(Number.isInteger(months) && months >= 1 && months <= 360)) return 'Enter how many months you’ll pay, from 1 to 360.';
-    save('bill', { name, cents, due: v.due, monthly: v.repeat !== 'once', months }, r?.id,
+    save('bill', { name, cents, due: v.due, monthly: v.repeat !== 'once', months, every: Number(v.repeat) || 1 }, r?.id,
       r ? `${name} updated.` : months ? `${name} added: ${money(cents)} for ${plural(months, 'month')}.` : `${name} added: ${money(cents)}, due ${dayName(v.due)}.`, 'receipt-text');
   }, r && (() => removeWithUndo(r, `Deleted ${r.data.name}.`)));
 }
 function expenseForm(r) {
   const d = r.data;
   openForm('Edit spending', [
-    amount('Amount', 'cents', d.cents), field('Category', 'category', { value: d.category }, [...new Set([...CATEGORIES, ...settings().categories, d.category])]),
+    amount('Amount', 'cents', d.cents), field('Category', 'category', { value: d.category }, [...new Set([...categories(), d.category])]),
     field('Note (optional)', 'note', { value: d.note, maxLength: 200 }), pastDate(d.date)
   ], v => {
     const cents = parseCents(v.cents); if (!cents) return BAD_AMOUNT;
@@ -214,11 +216,13 @@ function categoryForm() {
   openForm('Add category', [field('Name', 'name', { required: true, maxLength: 24, autocomplete: 'off', placeholder: 'Pets' })], v => {
     const s = settings(), name = v.name.trim();
     if (!name) return 'Enter a name.';
-    if ([...CATEGORIES, ...s.categories].some(c => c.toLowerCase() === name.toLowerCase())) return `You already have ${name}.`;
+    if (categories(s).some(c => c.toLowerCase() === name.toLowerCase())) return `You already have ${name}.`;
     if (s.categories.length >= 20) return 'You can have 20 categories of your own. Remove one in Settings first.';
-    save('settings', { ...s, categories: [...s.categories, name] }, 'settings', `${name} added to your categories.`, 'tag');
+    // Adding a usual one that was removed brings it back.
+    const usual = CATEGORIES.find(c => c.toLowerCase() === name.toLowerCase());
+    save('settings', usual ? { ...s, hidden: s.hidden.filter(c => c !== usual) } : { ...s, categories: [...s.categories, name] }, 'settings', `${usual || name} added to your categories.`, categoryIcon(usual || name));
     const quick = root.querySelector('.quick');
-    if (quick) quick.elements.category.value = name;
+    if (quick) quick.elements.category.value = usual || name;
   }, null, 'Add');
 }
 function savingForm(sign) {
@@ -321,8 +325,8 @@ function Home(all) {
     store.put('expense', { cents, category: v.category, note: '', date }, id);
     toast(`${money(cents)} spent on ${v.category}.${freeNow(date)}`, () => { if (byId(id)) store.remove(byId(id)); }, categoryIcon(v.category), 'warn');
   } }, h('h2', {}, 'Log spending'),
-  h('fieldset', { class: 'chips' }, h('legend', {}, 'Category'), [...CATEGORIES, ...settings().categories].map(c =>
-    h('label', { class: 'chip' }, h('input', { type: 'radio', name: 'category', value: c, defaultChecked: c === 'Food' }), icon(categoryIcon(c)), c)), h('button', { type: 'button', class: 'chip new-chip', onclick: categoryForm }, icon('plus'), 'New category')),
+  h('fieldset', { class: 'chips' }, h('legend', {}, 'Category'), categories().map((c, i) =>
+    h('label', { class: 'chip' }, h('input', { type: 'radio', name: 'category', value: c, defaultChecked: i === 0 }), icon(categoryIcon(c)), c)), h('button', { type: 'button', class: 'chip new-chip', onclick: categoryForm }, icon('plus'), 'New category')),
   h('div', { class: 'add' }, amount('Amount', 'cents', 0), h('button', { class: 'main' }, 'Add')));
   quick.elements.cents.addEventListener('input', e => e.target.setCustomValidity(''));
 
@@ -510,19 +514,33 @@ async function restoreBackup(file) {
   } catch (err) { toast(err.message, null, 'ellipsis', 'warn'); }
 }
 function clearForm() {
-  openForm('Clear all data?', [
-    h('p', {}, 'This deletes all your income, salary days, bills, spending, savings and your own categories, on every device you use.'),
-    h('p', { class: 'warn' }, h('strong', {}, 'This can’t be undone.'), ' Without a backup, your entries are gone for good.'),
-    h('p', { class: 'muted' }, 'Your login and currency stay.'),
+  const all = store.records(), months = usedMonths(all), years = [...new Set(months.map(m => m.slice(0, 4)))];
+  const about = h('p', {}), option = (value, text) => h('option', { value }, text);
+  const label = v => v === 'all' ? 'everything' : v.length === 4 ? v : monthName(v);
+  const choose = h('select', { name: 'what', required: true, onchange: e => draw(e.target.value) }, option('', 'Choose…'),
+    months.length > 0 && h('optgroup', { label: 'One month' }, months.map(m => option(m, monthName(m)))),
+    years.length > 0 && h('optgroup', { label: 'A whole year' }, years.map(y => option(y, y))), option('all', 'Everything'));
+  openForm('Clear data', [
+    h('label', {}, 'What to clear', choose), about,
+    h('p', { class: 'warn' }, h('strong', {}, 'This can’t be undone.'), ' Without a backup, those entries are gone for good, on every device you use.'),
     h('button', { type: 'button', onclick: downloadBackup }, 'Download a backup first'),
     field('Type DELETE to confirm', 'sure', { autocomplete: 'off', autocapitalize: 'characters', spellcheck: false })
   ], async v => {
-    if (v.sure.trim().toUpperCase() !== 'DELETE') return 'Type DELETE to clear everything.';
-    const everywhere = await store.clear({ currency: settings().currency, savingsPlan: 0, goalName: '', goalCents: 0 });
-    toast(everywhere ? 'All data cleared. You can start fresh.' : 'Cleared here. Your account and other devices will follow when you’re online.', null, 'trash-2', 'warn');
-  }, null, 'Delete everything');
-  dialog.querySelector('.main').classList.add('risk');
+    if (v.sure.trim().toUpperCase() !== 'DELETE') return 'Type DELETE to confirm.';
+    const period = v.what === 'all' ? null : v.what;
+    const everywhere = await store.clear(records => clearing(records, period, today(), { currency: settings().currency, savingsPlan: 0, goalName: '', goalCents: 0 }));
+    toast(`${period ? `${label(period)} is cleared.` : 'All data cleared. You can start fresh.'}${everywhere ? '' : ' Your account and other devices will follow when you’re online.'}`, null, 'trash-2', 'warn');
+  }, null, 'Delete');
+  const button = dialog.querySelector('.main');
+  button.classList.add('risk');
+  const draw = v => {
+    about.textContent = !v ? 'Pick a month, a year or everything.' : v === 'all' ? 'Deletes all your income, salary days, bills, spending, savings and settings. Your login and currency stay.'
+      : `Deletes the income, spending, savings and paid bills from ${label(v)}. Salary days, repeating bills and unpaid bills stay. Money left over from then no longer counts in later months.`;
+    button.textContent = v ? `Delete ${label(v)}` : 'Delete';
+  };
+  draw('');
 }
+const REMIND_CHOICES = [[14, '2 weeks before'], [7, '1 week before'], [5, '5 days before'], [3, '3 days before'], [2, '2 days before'], [1, '1 day before'], [0, 'On the day']];
 const currencyNames = new Intl.DisplayNames(undefined, { type: 'currency' });
 const currencies = () => Intl.supportedValuesOf('currency');
 function Settings() {
@@ -531,9 +549,12 @@ function Settings() {
   return [h('section', {}, h('div', { class: 'row' }, h('h2', {}, 'Salary days'), addButton('Add', () => paydayForm())),
     paydays.length ? h('ul', { class: 'list' }, paydays.map(r => flash(item(iconTile('wallet', 'good'), r.data.name, `${scheduleText(r.data)}. ${r.data.notify ? 'Reminder on' : 'Reminder off'}.`, amountText(money(r.data.cents)), () => paydayForm(r)), r)))
       : h('p', { class: 'empty' }, 'Add the days you get paid, like every Friday or the 15th and 30th. They’ll show up in your income.')),
-  section('Your spending categories', s.categories.map(c => item(iconTile('tag'), c, '', h('button', { class: 'plain danger', 'aria-label': `Remove ${c}`,
-    onclick: () => save('settings', { ...s, categories: s.categories.filter(x => x !== c) }, 'settings', `${c} removed. Past spending keeps it.`, 'trash-2', 'warn') }, 'Remove'))),
-  'Add your own, like Pets or School, to use with the usual ones.', addButton('Add', categoryForm)),
+  section('Spending categories', categories(s).map(c => item(iconTile(categoryIcon(c)), c, '', categories(s).length > 1 && h('button', { class: 'plain danger', 'aria-label': `Remove ${c}`,
+    onclick: () => save('settings', s.categories.includes(c) ? { ...s, categories: s.categories.filter(x => x !== c) } : { ...s, hidden: [...s.hidden, c] }, 'settings', `${c} removed. Past spending keeps it.`, 'trash-2', 'warn') }, 'Remove'))),
+  '', addButton('Add', categoryForm)),
+  h('section', { class: 'col tight' }, h('h2', {}, 'Bill reminders'), h('p', { class: 'muted' }, 'When your phone reminds you. Overdue bills remind you every day.'),
+    h('fieldset', { class: 'chips', 'aria-label': 'Bill reminders' }, REMIND_CHOICES.map(([n, text]) => h('label', { class: 'chip' }, h('input', { type: 'checkbox', checked: s.remind.includes(n),
+      onchange: e => save('settings', { ...s, remind: e.target.checked ? [...s.remind, n].sort((a, b) => b - a) : s.remind.filter(x => x !== n) }, 'settings', e.target.checked ? `Reminder on: ${text.toLowerCase()}.` : `Reminder off: ${text.toLowerCase()}.`, 'receipt-text', 'info') }), text)))),
   h('section', { class: 'col' }, h('h2', {}, 'General'),
     field('Currency', 'currency', { value: s.currency, onchange: e => save('settings', { ...s, currency: e.target.value }, 'settings', `Amounts now show in ${e.target.value}.`, 'wallet') }, currencies()),
     h('label', {}, 'Animations on this device', h('select', { onchange: e => { localStorage.setItem('budget-motion', e.target.value); applyMotion(); toast({ on: 'Animations are on.', off: 'Animations are off.', device: 'Animations now follow your device.' }[e.target.value], null, 'settings', 'info'); } },
@@ -549,8 +570,8 @@ function Settings() {
       if (n && !confirm(`${plural(n, 'entry').replace('entrys', 'entries')} not synced yet will be lost. Log out anyway?`)) return;
       tab = 'Home'; people = null; store.logout().then(boot).then(() => toast('You’re logged out.', null, 'check', 'info'));
     } }, 'Log out'))),
-    h('div', { class: 'col tight' }, h('h2', {}, 'Clear all data'), h('p', { class: 'muted' }, 'Deletes every entry and starts fresh. This can’t be undone.'),
-      h('div', { class: 'buttons' }, h('button', { class: 'danger', onclick: clearForm }, 'Clear all data'))))];
+    h('div', { class: 'col tight' }, h('h2', {}, 'Clear data'), h('p', { class: 'muted' }, 'Delete one month, a whole year or everything. This can’t be undone.'),
+      h('div', { class: 'buttons' }, h('button', { class: 'danger', onclick: clearForm }, 'Clear data'))))];
 }
 
 // mode: 'login', 'setup' (first time), 'join' (ask for an account), 'waiting' (asked) or 'reset' (forgotten password)
@@ -642,7 +663,7 @@ const showMonth = m => {
 // All twelve months of a year. Months that haven't started can't be opened.
 function monthPicker() {
   const all = store.records(), now = monthOf(today());
-  const used = new Set(all.filter(r => !r.deleted).map(r => r.data.date || r.data.paidOn || '').filter(Boolean).map(monthOf));
+  const used = new Set(usedMonths(all));
   const draw = year => {
     const step = (n, name, off) => h('button', { type: 'button', class: 'round', 'aria-label': name, disabled: off, onclick: () => draw(year + n) }, icon(n < 0 ? 'chevron-left' : 'chevron-right'));
     dialog.replaceChildren(h('div', { class: 'picker' },

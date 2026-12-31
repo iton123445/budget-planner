@@ -123,7 +123,7 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
             var name by rememberSaveable { mutableStateOf(r?.str("name") ?: "") }
             var cents by rememberSaveable { mutableStateOf(plain(r?.cents ?: 0)) }
             var due by rememberSaveable { mutableStateOf(r?.str("due") ?: startDate) }
-            var often by rememberSaveable { mutableStateOf(if (r == null || r.flag("monthly")) (if ((r?.num("months") ?: 0) > 0) "months" else "always") else "once") }
+            var often by rememberSaveable { mutableStateOf(if (r == null || r.flag("monthly")) (if ((r?.num("months") ?: 0) > 0) "months" else "${maxOf(1, r?.num("every") ?: 1)}") else "once") }
             var months by rememberSaveable { mutableStateOf(r?.num("months")?.takeIf { it > 0 }?.toString() ?: "") }
             Sheet(if (r == null) "Add bill" else "Edit bill", close, {
                 val c = parseCents(cents)
@@ -131,7 +131,7 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
                 if (c != null && count != null) actions.save("bill", r?.id, name.trim().ifEmpty { "Bill" }.let {
                     if (r != null) "$it updated." else if (count > 0) "$it added: ${money(c)} for ${plural(count, "month")}." else "$it added: ${money(c)}, due ${dayName(due)}."
                 }, R.drawable.ic_receipt_text, buildJsonObject {
-                    put("name", name.trim().ifEmpty { "Bill" }); put("cents", c); put("due", due); put("monthly", often != "once"); put("months", count)
+                    put("name", name.trim().ifEmpty { "Bill" }); put("cents", c); put("due", due); put("monthly", often != "once"); put("months", count); put("every", often.toIntOrNull() ?: 1)
                 })
                 if (c == null) BAD_AMOUNT else if (count == null) "Enter how many months you\u2019ll pay, from 1 to 360." else null
             }, delete = r?.let { { delete(it, "Deleted ${it.str("name")}. Past payments stay.") } }) {
@@ -140,7 +140,7 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
                 DateField(if (r == null) "Due date" else "First due date", due) { due = it }
                 Text("How often", fontWeight = FontWeight.SemiBold)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for ((key, label) in listOf("always" to "Every month", "months" to "For a number of months", "once" to "Just once")) FilterChip(often == key, { often = key }, { Text(label) })
+                    for ((key, label) in listOf("1" to "Every month", "months" to "For a number of months", "2" to "Every 2 months", "3" to "Every 3 months", "6" to "Every 6 months", "12" to "Every year", "once" to "Just once")) FilterChip(often == key, { often = key }, { Text(label) })
                 }
                 if (often == "months") {
                     Field("Months to pay", months, tooLong = 3, whole = true) { months = it }
@@ -160,7 +160,7 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
                 if (c == null) BAD_AMOUNT else null
             }, delete = { delete(r, "Spending deleted.") }) {
                 Field("Amount", cents, true) { cents = it }
-                CategoryChips(category, (CATEGORIES.keys + ownCategories(records) + r.str("category")).distinct()) { category = it }
+                CategoryChips(category, (categories(records) + r.str("category")).distinct()) { category = it }
                 Field("Note (optional)", note, tooLong = 200) { note = it }
                 DateField("Date", date, true) { date = it }
             }
@@ -227,13 +227,16 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
         Form.Category -> {
             var name by rememberSaveable { mutableStateOf("") }
             Sheet("Add category", close, {
-                val own = ownCategories(records)
+                val own = settingList(records, "categories")
                 val n = name.trim()
                 if (n.isEmpty()) "Enter a name."
-                else if ((CATEGORIES.keys + own).any { it.equals(n, ignoreCase = true) }) "You already have $n."
+                else if (categories(records).any { it.equals(n, ignoreCase = true) }) "You already have $n."
                 else if (own.size >= 20) "You can have 20 categories of your own. Remove one in Settings first."
                 else {
-                    actions.save("settings", "settings", "$n added to your categories.", R.drawable.ic_tag, withCategories(records, own + n))
+                    // Adding a usual one that was removed brings it back.
+                    val usual = CATEGORIES.keys.find { it.equals(n, ignoreCase = true) }
+                    actions.save("settings", "settings", "${usual ?: n} added to your categories.", categoryIcon(usual ?: n),
+                        if (usual != null) withList(records, "hidden", settingList(records, "hidden") - usual) else withList(records, "categories", own + n))
                     null
                 }
             }, "Add") { Field("Name", name, tooLong = 24) { name = it } }
@@ -261,7 +264,7 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
     }
 }
 
-fun withCategories(records: List<Record>, names: List<String>) = JsonObject(settingsOf(records) + ("categories" to JsonArray(names.map { JsonPrimitive(it) })))
+fun withList(records: List<Record>, key: String, names: List<String>) = JsonObject(settingsOf(records) + (key to JsonArray(names.map { JsonPrimitive(it) })))
 fun newId() = java.util.UUID.randomUUID().toString()
 fun settingsOf(records: List<Record>): JsonObject = JsonObject(
     mapOf("currency" to JsonPrimitive("USD"), "savingsPlan" to JsonPrimitive(0), "goalName" to JsonPrimitive(""), "goalCents" to JsonPrimitive(0)) +

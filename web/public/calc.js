@@ -34,13 +34,13 @@ function duesUntil(records, month, bills = live(records, 'bill')) {
   const out = [];
   for (const b of bills) {
     const first = monthOf(b.data.due);
-    const day = b.data.due.slice(8), of = b.data.monthly && b.data.months || 0;
-    for (let m = first, part = 1; m <= month && (!of || part <= of); m = addMonths(m, 1), part++) {
+    const day = b.data.due.slice(8), of = b.data.monthly && b.data.months || 0, every = b.data.every || 1;
+    for (let m = first, part = 1; m <= month && (!of || part <= of); m = addMonths(m, every), part++) {
       const end = lastDay(m);
       const due = `${m}-${day}` > end ? end : `${m}-${day}`;
       const payment = payments.get(b.data.monthly ? `${b.id}:${m}` : b.id);
       out.push({ billId: b.id, month: m, name: b.data.name, due, part, of, cents: payment ? payment.data.cents : b.data.cents,
-        paidOn: payment ? payment.data.paidOn : null, paymentId: payment ? payment.id : null });
+        paidOn: payment ? payment.data.paidOn : null, paymentId: payment ? payment.id : null, skipped: !!payment?.data.skipped });
       if (!b.data.monthly) break;
     }
   }
@@ -79,10 +79,10 @@ export function cheer(records, now, money) {
 /** Bills to show for a month: due in it, still unpaid from before, or paid during it. */
 export function billsFor(records, month) {
   const dues = duesUntil(records, month)
-    .filter(d => monthOf(d.due) === month || !d.paidOn || monthOf(d.paidOn) === month);
+    .filter(d => !d.skipped && (monthOf(d.due) === month || !d.paidOn || monthOf(d.paidOn) === month));
   const shown = new Set(dues.map(d => d.paymentId));
   for (const p of live(records, 'payment')) {
-    if (!shown.has(p.id) && monthOf(p.data.paidOn) === month) {
+    if (!shown.has(p.id) && !p.data.skipped && monthOf(p.data.paidOn) === month) {
       dues.push({ billId: p.data.billId, month: p.data.month, name: p.data.name, due: null,
         cents: p.data.cents, paidOn: p.data.paidOn, paymentId: p.id });
     }
@@ -139,7 +139,7 @@ export function upcomingBills(records, month) {
   return live(records, 'bill').flatMap(b => {
     const first = monthOf(b.data.due), m = first > next ? first : next;
     if (!b.data.monthly && first <= month) return [];
-    return duesUntil(records, m, [b]).filter(d => d.month === m && !d.paidOn);
+    return duesUntil(records, addMonths(m, (b.data.every || 1) - 1), [b]).filter(d => d.month >= m).slice(0, 1).filter(d => !d.paidOn);
   }).sort((a, b) => a.due.localeCompare(b.due));
 }
 
@@ -173,13 +173,40 @@ export function summary(records, month) {
     free: leftover - reserve, leftover, savingsTotal: sum(savings, d => d.cents) };
 }
 
-/** Bills to notify about today: 3 days before, 1 day before, on the day, and every day while overdue. */
+export const REMIND = [3, 1, 0];
+/** Bills to notify about today: on the chosen days before (0 is the day itself), and every day while overdue. */
 export function reminders(records, now) {
+  const on = live(records, 'settings')[0]?.data.remind || REMIND;
   return duesUntil(records, addMonths(monthOf(now), 1))
     .filter(d => !d.paidOn)
     .map(d => ({ ...d, days: daysBetween(now, d.due) }))
-    .filter(d => d.days <= 1 || d.days === 3)
+    .filter(d => d.days < 0 || on.includes(d.days))
     .sort((a, b) => a.due.localeCompare(b.due));
+}
+
+/** Months with entries, newest first. */
+export function usedMonths(records) {
+  return [...new Set(records.filter(r => !r.deleted && !r.data.skipped).map(r => r.data.date || r.data.paidOn).filter(Boolean).map(monthOf))].sort().reverse();
+}
+/**
+ * What to change to erase a month ("2027-01"), a year ("2027") or, without a period, everything. Erased entries become empty deleted ones.
+ * Within a period, bills still to pay stay. A repeating bill's payment becomes a hidden one of 0, so that month doesn't turn overdue again.
+ */
+export function clearing(records, period, now, settings) {
+  const gone = r => ({ id: r.id, type: r.type, deleted: true, data: {} }), full = r => !r.deleted || Object.keys(r.data).length > 0;
+  if (!period) return [...records.filter(r => r.type !== 'settings' && full(r)).map(gone), { id: 'settings', type: 'settings', deleted: false, data: settings }];
+  const inside = r => (r.data.date || r.data.paidOn || '').startsWith(period), known = new Set(records.map(r => r.id)), bills = new Map(live(records, 'bill').map(b => [b.id, b]));
+  const months = (period.length === 7 ? [period] : Array.from({ length: 12 }, (_, i) => `${period}-${pad(i + 1)}`)).filter(m => m <= monthOf(now));
+  return [
+    ...records.filter(r => full(r) && inside(r)).flatMap(r => {
+      if (r.type !== 'payment' || r.deleted) return [gone(r)];
+      const bill = bills.get(r.data.billId);
+      if (bill?.data.monthly) return r.data.skipped ? [] : [{ id: r.id, type: r.type, deleted: false, data: { ...r.data, name: '', cents: 0, skipped: true } }];
+      return bill ? [gone(r), gone(bill)] : [gone(r)];
+    }),
+    // Salary days nobody recorded would otherwise show up as expected again.
+    ...months.flatMap(m => incomeFor(records, m)).filter(r => !known.has(r.id) && r.data.date <= now).map(gone)
+  ];
 }
 
 export function leftoverPrompt(records, now) {

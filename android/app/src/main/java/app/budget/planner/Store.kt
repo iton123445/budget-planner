@@ -104,11 +104,11 @@ object Store {
         return back.size
     }
     fun remove(r: Record) = put(r.type, r.id, true, r.data)
-    /** Erases every entry here and in the account. Empty deleted ones stay behind so other devices delete theirs too. False when the account is still to follow. */
-    suspend fun clear(settings: JsonObject): Boolean = withContext(Dispatchers.IO) {
+    /** Erases what [make] picks, here and in the account. Empty deleted entries stay behind so other devices delete theirs too. False when the account is still to follow. */
+    suspend fun clear(make: (List<Record>) -> List<Record>): Boolean = withContext(Dispatchers.IO) {
         sync()
-        putAll(_state.value.records.values.filter { it.type != "settings" && !(it.deleted && it.data.isEmpty()) }.map { Record(it.id, it.type, 0, true, JsonObject(emptyMap())) } +
-            Record("settings", "settings", 0, false, settings))
+        val entries = make(_state.value.records.values.toList())
+        if (entries.isNotEmpty()) putAll(entries)
         sync()
         _state.value.pending.isEmpty()
     }

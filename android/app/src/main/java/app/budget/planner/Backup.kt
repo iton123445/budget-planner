@@ -16,14 +16,15 @@ private val cents: Check = { v -> number(v) != null }
 private val flag: Check = { v -> (v as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull != null }
 private fun isDay(v: String?) = v != null && Regex("""\d{4}-\d\d-\d\d""").matches(v) && try { LocalDate.parse(v); true } catch (e: DateTimeParseException) { false }
 private val day: Check = { v -> isDay(string(v)) }
+private fun list(check: Check): Check = { v -> v == null || (v is JsonArray && v.all { check(it) }) }
 private val FIELDS: Map<String, Map<String, Check>> = mapOf(
     "income" to mapOf("name" to text, "cents" to cents, "date" to day, "received" to flag),
-    "bill" to mapOf("name" to text, "cents" to cents, "due" to day, "monthly" to flag, "months" to { v: JsonElement? -> v == null || number(v) in 0L..360L }),
+    "bill" to mapOf("name" to text, "cents" to cents, "due" to day, "monthly" to flag, "months" to { v: JsonElement? -> v == null || number(v) in 0L..360L }, "every" to { v: JsonElement? -> v == null || number(v) in 1L..12L }),
     "payment" to mapOf("billId" to text, "name" to text, "cents" to cents, "month" to { v: JsonElement? -> isDay(string(v)?.plus("-01")) }, "paidOn" to day),
     "expense" to mapOf("cents" to cents, "category" to text, "note" to text, "date" to day),
     "saving" to mapOf("cents" to cents, "date" to day, "leftover" to flag),
     "settings" to mapOf("currency" to { v: JsonElement? -> string(v)?.matches(Regex("[A-Z]{3}")) == true }, "savingsPlan" to cents, "goalName" to text, "goalCents" to cents,
-        "categories" to { v: JsonElement? -> v == null || (v is JsonArray && v.all { text(it) }) }),
+        "categories" to list(text), "hidden" to list(text), "remind" to list { number(it) in 0L..31L }),
     "rollover" to mapOf("choice" to text),
     "payday" to mapOf("name" to text, "cents" to cents, "notify" to flag, "unit" to { v: JsonElement? -> string(v) in listOf("week", "month") },
         "interval" to { v: JsonElement? -> number(v) in 1L..4L }, "from" to day,

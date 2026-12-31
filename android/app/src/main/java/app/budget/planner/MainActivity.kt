@@ -13,6 +13,7 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -66,8 +67,9 @@ class MainActivity : ComponentActivity() {
     override fun onStart() { super.onStart(); Store.syncSoon() }
 }
 
-/** The user's own spending categories, kept in the settings entry. */
-fun ownCategories(records: List<Record>) = (records.live("settings").firstOrNull()?.data?.get("categories") as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
+/** "categories" are the user's own, "hidden" the usual ones they removed. */
+fun settingList(records: List<Record>, key: String) = (records.live("settings").firstOrNull()?.data?.get(key) as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
+fun categories(records: List<Record>) = CATEGORIES.keys.toList() - settingList(records, "hidden").toSet() + settingList(records, "categories")
 fun categoryIcon(name: String) = CATEGORIES[name] ?: R.drawable.ic_tag
 val CATEGORIES = linkedMapOf("Food" to R.drawable.ic_utensils, "Transport" to R.drawable.ic_bus, "Shopping" to R.drawable.ic_shopping_bag,
     "Health" to R.drawable.ic_heart_pulse, "Fun" to R.drawable.ic_party_popper, "Family" to R.drawable.ic_users, "Other" to R.drawable.ic_ellipsis)
@@ -194,7 +196,7 @@ private fun NoteBar(data: SnackbarData) {
 }
 
 /** What every screen can do. Each change says what happened. */
-class Actions(val open: (Form) -> Unit, val go: (String) -> Unit, private val month: () -> String, private val setMonth: (String) -> Unit, val backup: () -> Unit, val restore: () -> Unit, val clear: () -> Unit,
+class Actions(val open: (Form) -> Unit, val go: (String) -> Unit, private val month: () -> String, private val setMonth: (String) -> Unit, val backup: () -> Unit, val restore: () -> Unit, val clear: (String?) -> Unit,
               private val show: (String, Int, Tone, (() -> Unit)?) -> Unit) {
     private fun now() = Store.state.value.records
     private fun removeId(id: String) { now()[id]?.let { if (!it.deleted) Store.remove(it) } }
@@ -309,11 +311,11 @@ private fun Planner(state: State, status: SyncStatus, greet: Boolean, greeted: (
     }
     val actions = remember {
         Actions({ form = it }, { tab = it }, { month }, { month = it }, backup = { saveFile.launch("budget-backup-${today()}.json") },
-            restore = { openFile.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }, clear = {
+            restore = { openFile.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }, clear = { period ->
                 scope.launch {
-                    val everywhere = Store.clear(JsonObject(settingsOf(emptyList()) + ("currency" to settingsOf(Store.state.value.records.values.toList()).getValue("currency"))))
+                    val everywhere = Store.clear { clearing(it, period, today(), JsonObject(settingsOf(emptyList()) + ("currency" to settingsOf(it).getValue("currency")))) }
                     context.getSystemService(android.app.NotificationManager::class.java).cancelAll()
-                    show(if (everywhere) "All data cleared. You can start fresh." else "Cleared here. Your account and other devices will follow when you\u2019re online.", R.drawable.ic_trash_2, Tone.WARN, null)
+                    show((if (period == null) "All data cleared. You can start fresh." else "${periodName(period)} is cleared.") + if (everywhere) "" else " Your account and other devices will follow when you\u2019re online.", R.drawable.ic_trash_2, Tone.WARN, null)
                 }
             }, show = ::show)
     }
@@ -359,6 +361,8 @@ private fun Planner(state: State, status: SyncStatus, greet: Boolean, greeted: (
     form?.let { f -> key(f) { FormSheet(f, records, start, { form = null }, actions) } }
 }
 
+private fun periodName(period: String) = if (period.length == 4) period else monthName(period)
+
 /** All twelve months of a year. Months that haven't started can't be opened. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -366,7 +370,7 @@ private fun MonthPicker(records: List<Record>, month: String, close: () -> Unit,
     val p = LocalPalette.current
     val now = monthOf(today())
     var year by remember { mutableIntStateOf(month.take(4).toInt()) }
-    val used = remember(records) { records.filter { !it.deleted }.map { it.date.ifEmpty { it.str("paidOn") } }.filter { it.isNotEmpty() }.map(::monthOf).toSet() }
+    val used = remember(records) { usedMonths(records).toSet() }
     ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp), Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -557,14 +561,15 @@ private fun LazyListScope.home(records: List<Record>, month: String, money: Mone
     }
     item("quick") {
         var amount by rememberSaveable { mutableStateOf("") }
-        var category by rememberSaveable { mutableStateOf("Food") }
+        var category by rememberSaveable { mutableStateOf(categories(records).first()) }
         var bad by remember { mutableStateOf(false) }
-        val names = CATEGORIES.keys.toList() + ownCategories(records)
-        var known by remember { mutableIntStateOf(names.size) }
+        val names = categories(records)
+        var known by remember { mutableStateOf(names) }
         // Picks a category that was just added, and lets go of one that was removed.
         LaunchedEffect(names) {
-            if (names.size > known) category = names.last() else if (category !in names) category = "Food"
-            known = names.size
+            val added = names - known.toSet()
+            if (added.size == 1) category = added.first() else if (category !in names) category = names.first()
+            known = names
         }
         val focus = LocalFocusManager.current
         Title("Log spending")
@@ -750,14 +755,29 @@ private fun LazyListScope.settings(records: List<Record>, pending: Int, user: Us
         Entry(Modifier.animateItem(), { IconTile(R.drawable.ic_wallet, true) }, r.str("name"), "${scheduleText(r)}. Reminder ${if (r.flag("notify")) "on" else "off"}.", money(r.cents),
             LocalPalette.current.ink, onClick = { actions.open(Form.Payday(r)) })
     }
-    item("categories-title") { Title("Your spending categories", "Add") { actions.open(Form.Category) } }
-    val own = ownCategories(records)
-    if (own.isEmpty()) item("no-categories") { Empty("Add your own, like Pets or School, to use with the usual ones.") }
-    items(own, { "category-$it" }) { name ->
-        Entry(Modifier.animateItem(), { IconTile(R.drawable.ic_tag) }, name, null, "", LocalPalette.current.ink, button = {
-            TextButton({ actions.save("settings", "settings", "$name removed. Past spending keeps it.", R.drawable.ic_trash_2, withCategories(records, own - name), Tone.WARN) },
-                Modifier.semantics { contentDescription = "Remove $name" }) { Text("Remove", color = LocalPalette.current.warn) }
-        })
+    item("categories-title") { Title("Spending categories", "Add") { actions.open(Form.Category) } }
+    val names = categories(records)
+    items(names, { "category-$it" }) { name ->
+        Entry(Modifier.animateItem(), { IconTile(categoryIcon(name)) }, name, null, "", LocalPalette.current.ink, button = if (names.size == 1) null else ({
+            TextButton({
+                val own = settingList(records, "categories")
+                actions.save("settings", "settings", "$name removed. Past spending keeps it.", R.drawable.ic_trash_2,
+                    if (name in own) withList(records, "categories", own - name) else withList(records, "hidden", settingList(records, "hidden") + name), Tone.WARN)
+            }, Modifier.semantics { contentDescription = "Remove $name" }) { Text("Remove", color = LocalPalette.current.warn) }
+        }))
+    }
+    item("reminders") {
+        val on = remindDays(records)
+        Title("Bill reminders")
+        Text("When this phone reminds you, at about 9 in the morning. Overdue bills remind you every day.", color = LocalPalette.current.muted)
+        @OptIn(ExperimentalLayoutApi::class)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((n, label) in listOf(14 to "2 weeks before", 7 to "1 week before", 5 to "5 days before", 3 to "3 days before", 2 to "2 days before", 1 to "1 day before", 0 to "On the day")) FilterChip(n in on, {
+                val next = if (n in on) on - n else (on + n).sortedDescending()
+                actions.save("settings", "settings", "Reminder ${if (n in on) "off" else "on"}: ${label.lowercase()}.", R.drawable.ic_receipt_text,
+                    JsonObject(settingsOf(records) + ("remind" to JsonArray(next.map { JsonPrimitive(it) }))), Tone.INFO)
+            }, { Text(label) })
+        }
     }
     item("general") {
         var choosing by remember { mutableStateOf(false) }
@@ -774,9 +794,9 @@ private fun LazyListScope.settings(records: List<Record>, pending: Int, user: Us
             if (user != null) Text("Logged in as ${user.name}", fontWeight = FontWeight.Bold)
             Empty(if (user?.owner == true) "To change your password or manage people, open the website." else "To change your username or password, open Settings on the website.")
             OutlinedButton({ if (pending > 0) leaving = true else logout() }) { Text("Log out") }
-            Text("Clear all data", fontWeight = FontWeight.Bold)
-            Text("Deletes every entry and starts fresh. This can\u2019t be undone.", color = LocalPalette.current.muted)
-            OutlinedButton({ clearing = true }, Modifier.fillMaxWidth()) { Text("Clear all data", color = MaterialTheme.colorScheme.error) }
+            Text("Clear data", fontWeight = FontWeight.Bold)
+            Text("Delete one month, a whole year or everything. This can\u2019t be undone.", color = LocalPalette.current.muted)
+            OutlinedButton({ clearing = true }, Modifier.fillMaxWidth()) { Text("Clear data", color = MaterialTheme.colorScheme.error) }
         }
         if (choosing) AlertDialog({ choosing = false }, confirmButton = { TextButton({ choosing = false }) { Text("Cancel") } }, title = { Text("Currency") }, text = {
             LazyColumn {
@@ -790,16 +810,31 @@ private fun LazyListScope.settings(records: List<Record>, pending: Int, user: Us
         })
         if (clearing) {
             var typed by remember { mutableStateOf("") }
-            AlertDialog({ clearing = false }, title = { Text("Clear all data?") }, text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
-                    Text("This deletes all your income, salary days, bills, spending, savings and your own categories, on every device you use.")
-                    Text("This can\u2019t be undone. Without a backup, your entries are gone for good.", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
-                    Text("Your login and currency stay.")
+            // null: nothing chosen yet, "": everything.
+            var what by remember { mutableStateOf<String?>(null) }
+            val months = usedMonths(records)
+            AlertDialog({ clearing = false }, title = { Text("Clear data") }, text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                    @Composable fun Choices(title: String, choices: List<Pair<String, String>>) {
+                        if (choices.isEmpty()) return
+                        Text(title, fontWeight = FontWeight.SemiBold)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) { choices.forEach { (key, label) -> FilterChip(what == key, { what = key }, { Text(label) }) } }
+                    }
+                    Choices("One month", months.map { it to monthName(it) })
+                    Choices("A whole year", months.map { it.take(4) }.distinct().map { it to it })
+                    Choices("Or", listOf("" to "Everything"))
+                    Text(when (what) {
+                        null -> "Pick a month, a year or everything."
+                        "" -> "Deletes all your income, salary days, bills, spending, savings and settings. Your login and currency stay."
+                        else -> "Deletes the income, spending, savings and paid bills from ${periodName(what!!)}. Salary days, repeating bills and unpaid bills stay. Money left over from then no longer counts in later months."
+                    })
+                    Text("This can\u2019t be undone. Without a backup, those entries are gone for good, on every device you use.", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
                     TextButton(actions.backup) { Text("Save a backup first") }
                     OutlinedTextField(typed, { typed = it.take(10) }, Modifier.fillMaxWidth().testTag("sure"), label = { Text("Type DELETE to confirm") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false))
                 }
-            }, confirmButton = { TextButton({ clearing = false; actions.clear() }, enabled = typed.trim().equals("DELETE", ignoreCase = true), colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete everything") } },
+            }, confirmButton = { TextButton({ clearing = false; actions.clear(what!!.ifEmpty { null }) }, enabled = what != null && typed.trim().equals("DELETE", ignoreCase = true),
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete") } },
                 dismissButton = { TextButton({ clearing = false }) { Text("Cancel") } })
         }
         if (leaving) AlertDialog({ leaving = false }, confirmButton = { TextButton({ leaving = false; logout() }) { Text("Log out") } }, dismissButton = { TextButton({ leaving = false }) { Text("Stay") } },
