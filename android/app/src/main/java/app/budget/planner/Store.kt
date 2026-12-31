@@ -104,6 +104,14 @@ object Store {
         return back.size
     }
     fun remove(r: Record) = put(r.type, r.id, true, r.data)
+    /** Erases every entry here and in the account. Empty deleted ones stay behind so other devices delete theirs too. False when the account is still to follow. */
+    suspend fun clear(settings: JsonObject): Boolean = withContext(Dispatchers.IO) {
+        sync()
+        putAll(_state.value.records.values.filter { it.type != "settings" && !(it.deleted && it.data.isEmpty()) }.map { Record(it.id, it.type, 0, true, JsonObject(emptyMap())) } +
+            Record("settings", "settings", 0, false, settings))
+        sync()
+        _state.value.pending.isEmpty()
+    }
     fun syncSoon() { scope.launch { sync() } }
 
     suspend fun sync() = syncing.withLock {

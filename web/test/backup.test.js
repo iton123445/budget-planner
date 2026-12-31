@@ -18,6 +18,12 @@ test('files that are not a good backup are refused', () => {
   for (const text of ['', 'hello', '[]', '{}', wrap([{}]), wrap([{ ...rec('a', 1), type: 'x' }]), bad({ cents: '5' }), bad({ cents: 1.5 }), bad({ date: '2027-13-01' }), bad({ date: '2027-02-30' })])
     assert.throws(() => readBackup(text), /backup/, text);
 });
+test('erased entries fit in a backup, and an older backup brings them back', () => {
+  const erased = { ...rec('a', 1, true), data: {} };
+  assert.deepEqual(readBackup(makeBackup([erased])), [erased]);
+  assert.throws(() => readBackup(makeBackup([{ ...erased, deleted: false }])), /damaged/);
+  assert.deepEqual(toRestore([erased], [rec('a', 1)]), [rec('a', 1)]);
+});
 test('restore brings back lost entries and keeps newer ones', () => {
   const now = [rec('same', 1), rec('changed', 9), rec('lost', 3, true), rec('added-later', 4), rec('kept', 6)];
   const back = toRestore(now, [rec('same', 1), rec('changed', 2), rec('lost', 3), rec('gone', 5), rec('kept', 6, true)]);

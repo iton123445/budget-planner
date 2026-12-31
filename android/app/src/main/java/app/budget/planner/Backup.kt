@@ -18,11 +18,12 @@ private fun isDay(v: String?) = v != null && Regex("""\d{4}-\d\d-\d\d""").matche
 private val day: Check = { v -> isDay(string(v)) }
 private val FIELDS: Map<String, Map<String, Check>> = mapOf(
     "income" to mapOf("name" to text, "cents" to cents, "date" to day, "received" to flag),
-    "bill" to mapOf("name" to text, "cents" to cents, "due" to day, "monthly" to flag),
+    "bill" to mapOf("name" to text, "cents" to cents, "due" to day, "monthly" to flag, "months" to { v: JsonElement? -> v == null || number(v) in 0L..360L }),
     "payment" to mapOf("billId" to text, "name" to text, "cents" to cents, "month" to { v: JsonElement? -> isDay(string(v)?.plus("-01")) }, "paidOn" to day),
     "expense" to mapOf("cents" to cents, "category" to text, "note" to text, "date" to day),
     "saving" to mapOf("cents" to cents, "date" to day, "leftover" to flag),
-    "settings" to mapOf("currency" to { v: JsonElement? -> string(v)?.matches(Regex("[A-Z]{3}")) == true }, "savingsPlan" to cents, "goalName" to text, "goalCents" to cents),
+    "settings" to mapOf("currency" to { v: JsonElement? -> string(v)?.matches(Regex("[A-Z]{3}")) == true }, "savingsPlan" to cents, "goalName" to text, "goalCents" to cents,
+        "categories" to { v: JsonElement? -> v == null || (v is JsonArray && v.all { text(it) }) }),
     "rollover" to mapOf("choice" to text),
     "payday" to mapOf("name" to text, "cents" to cents, "notify" to flag, "unit" to { v: JsonElement? -> string(v) in listOf("week", "month") },
         "interval" to { v: JsonElement? -> number(v) in 1L..4L }, "from" to day,
@@ -42,7 +43,8 @@ fun readBackup(content: String): List<Record> {
     val rows = file?.get("records") as? JsonArray
     if (string(file?.get("app")) != "budget-planner" || rows == null) throw BadBackup("That file isn\u2019t a budget planner backup.")
     val records = try { rows.map { json.decodeFromJsonElement<Record>(it) } } catch (e: IllegalArgumentException) { emptyList() }
-    val good = records.size == rows.size && records.all { r -> r.id.length in 1..100 && FIELDS[r.type]?.all { (key, check) -> check(r.data[key]) } == true }
+    // A deleted entry may be empty: clearing all data erases its details.
+    val good = records.size == rows.size && records.all { r -> r.id.length in 1..100 && FIELDS[r.type]?.all { (key, check) -> r.deleted || check(r.data[key]) } == true }
     if (!good) throw BadBackup("This backup is damaged, so nothing was restored.")
     return records
 }

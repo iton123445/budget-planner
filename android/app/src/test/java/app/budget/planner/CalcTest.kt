@@ -10,7 +10,7 @@ class CalcTest {
     private fun JsonObject.text(key: String) = getValue(key).jsonPrimitive.content
 
     @Test fun sharedCases() {
-        assertTrue(cases.size >= 11)
+        assertTrue(cases.size >= 13)
         for (c in cases) {
             val name = c.text("name")
             val records = c.getValue("records").jsonArray.map { Json.decodeFromJsonElement<Record>(it) }
@@ -23,6 +23,9 @@ class CalcTest {
                 reminders(records, now).map { (d, days) -> Triple(d.name, d.due, days) })
             assertEquals(name, (c["prompt"] as? JsonObject)?.let { Leftover(it.text("month"), it.getValue("cents").jsonPrimitive.long) }, leftoverPrompt(records, now))
             c["upcoming"]?.let { list -> assertEquals(name, list.jsonArray.map { it.jsonPrimitive.content }, upcomingBills(records, c.text("month")).map { it.due }) }
+            assertEquals(name, c.getValue("cheer").jsonPrimitive.contentOrNull, cheer(records, now) { "$it" })
+            c["plans"]?.let { list -> assertEquals(name, list.jsonArray.map { it.jsonObject }.map { p -> listOf(p.text("name"), p.text("paid"), p.text("of"), p.text("left"), p.text("cents"), p.text("last")) },
+                plans(records).map { listOf(it.name, "${it.paid}", "${it.of}", "${it.left}", "${it.cents}", it.last) }) }
             val salary = c["salary"]?.jsonObject ?: continue
             assertEquals(name, Salary(salary.getValue("received").jsonPrimitive.long, salary.getValue("expected").jsonPrimitive.long, salary.getValue("count").jsonPrimitive.int),
                 salaryFor(records, c.text("month")))
@@ -36,6 +39,9 @@ class CalcTest {
             val all = c.getValue("records").jsonArray.map { Json.decodeFromJsonElement<Record>(it) }
             assertEquals(all, readBackup(makeBackup(all)))
         }
+        val erased = listOf(Record("x", "bill", 5, true, JsonObject(emptyMap())))
+        assertEquals(erased, readBackup(makeBackup(erased)))
+        assertThrows(BadBackup::class.java) { readBackup(makeBackup(erased.map { it.copy(deleted = false) })) }
         fun rec(id: String, cents: Int, deleted: Boolean = false) = Record(id, "expense", 5, deleted, buildJsonObject { put("cents", cents); put("category", "Food"); put("note", ""); put("date", "2027-01-01") })
         val good = makeBackup(listOf(rec("a", 1)))
         for (bad in listOf("", "hello", "[]", "{}", good.replace("expense", "x"), good.replace(":1,\"category", ":\"1\",\"category"), good.replace("2027-01-01", "2027-02-30")))

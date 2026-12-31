@@ -43,13 +43,15 @@ class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWork
         if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val money = Money(records)
         for ((due, days) in reminders(records, now)) {
+            val last = due.of > 0 && due.part == due.of
             val whenText = when {
                 days < 0 -> "is overdue by ${plural(-days, "day")}"
                 days == 0 -> "is due today"
                 days == 1 -> "is due tomorrow"
                 else -> "is due in $days days"
             }
-            show(context, "${due.billId}:${due.month}", "${due.name} $whenText", "${money(due.cents)}. Tap to mark it as paid.")
+            show(context, "${due.billId}:${due.month}", (if (last) "Last payment: " else "") + "${due.name} $whenText",
+                "${money(due.cents)}. " + (if (last) "One more and you\u2019re done!" else if (due.of > 0) "Payment ${due.part} of ${due.of}." else "") .let { if (it.isEmpty()) it else "$it " } + "Tap to mark it as paid.")
         }
         for (r in paydayReminders(records, now)) {
             show(context, r.id, if (r.date == now) "It\u2019s salary day" else "Did your salary arrive?", "${r.str("name")}: ${money(r.cents)}. Tap when you\u2019ve received it.")

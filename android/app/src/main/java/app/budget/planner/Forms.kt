@@ -26,6 +26,7 @@ sealed interface Form {
     data class Payday(val record: Record?) : Form
     data class Saving(val sign: Int) : Form
     data object Plan : Form
+    data object Category : Form
 }
 const val BAD_AMOUNT = "Enter an amount above zero, like 1,500 or 99.50."
 val WEEK = listOf(1, 2, 3, 4, 5, 6, 0)
@@ -39,9 +40,9 @@ fun scheduleText(p: Record): String {
 }
 
 @Composable
-private fun Field(label: String, value: String, number: Boolean = false, tooLong: Int = 80, onChange: (String) -> Unit) = OutlinedTextField(
+private fun Field(label: String, value: String, number: Boolean = false, tooLong: Int = 80, whole: Boolean = false, onChange: (String) -> Unit) = OutlinedTextField(
     value, { if (it.length <= tooLong) onChange(it) }, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true, shape = RoundedCornerShape(12.dp),
-    keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Decimal else KeyboardType.Text))
+    keyboardOptions = KeyboardOptions(keyboardType = if (whole) KeyboardType.Number else if (number) KeyboardType.Decimal else KeyboardType.Text))
 
 @Composable
 private fun Toggle(label: String, on: Boolean, onChange: (Boolean) -> Unit) = Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
@@ -122,18 +123,29 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
             var name by rememberSaveable { mutableStateOf(r?.str("name") ?: "") }
             var cents by rememberSaveable { mutableStateOf(plain(r?.cents ?: 0)) }
             var due by rememberSaveable { mutableStateOf(r?.str("due") ?: startDate) }
-            var monthly by rememberSaveable { mutableStateOf(r?.flag("monthly") ?: true) }
+            var often by rememberSaveable { mutableStateOf(if (r == null || r.flag("monthly")) (if ((r?.num("months") ?: 0) > 0) "months" else "always") else "once") }
+            var months by rememberSaveable { mutableStateOf(r?.num("months")?.takeIf { it > 0 }?.toString() ?: "") }
             Sheet(if (r == null) "Add bill" else "Edit bill", close, {
                 val c = parseCents(cents)
-                if (c != null) actions.save("bill", r?.id, name.trim().ifEmpty { "Bill" }.let { if (r != null) "$it updated." else "$it added: ${money(c)}, due ${dayName(due)}." }, R.drawable.ic_receipt_text, buildJsonObject {
-                    put("name", name.trim().ifEmpty { "Bill" }); put("cents", c); put("due", due); put("monthly", monthly)
+                val count = if (often == "months") months.trim().toIntOrNull()?.takeIf { it in 1..360 } else 0
+                if (c != null && count != null) actions.save("bill", r?.id, name.trim().ifEmpty { "Bill" }.let {
+                    if (r != null) "$it updated." else if (count > 0) "$it added: ${money(c)} for ${plural(count, "month")}." else "$it added: ${money(c)}, due ${dayName(due)}."
+                }, R.drawable.ic_receipt_text, buildJsonObject {
+                    put("name", name.trim().ifEmpty { "Bill" }); put("cents", c); put("due", due); put("monthly", often != "once"); put("months", count)
                 })
-                if (c == null) BAD_AMOUNT else null
+                if (c == null) BAD_AMOUNT else if (count == null) "Enter how many months you\u2019ll pay, from 1 to 360." else null
             }, delete = r?.let { { delete(it, "Deleted ${it.str("name")}. Past payments stay.") } }) {
                 Field("Name", name) { name = it }
                 Field("Amount", cents, true) { cents = it }
                 DateField(if (r == null) "Due date" else "First due date", due) { due = it }
-                Toggle("Repeats every month", monthly) { monthly = it }
+                Text("How often", fontWeight = FontWeight.SemiBold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((key, label) in listOf("always" to "Every month", "months" to "For a number of months", "once" to "Just once")) FilterChip(often == key, { often = key }, { Text(label) })
+                }
+                if (often == "months") {
+                    Field("Months to pay", months, tooLong = 3, whole = true) { months = it }
+                    Text(if (r == null) "Already started? Use your next due date and the months you have left." else "Counted from the first due date.", color = LocalPalette.current.muted)
+                }
             }
         }
         is Form.Expense -> {
@@ -148,7 +160,7 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
                 if (c == null) BAD_AMOUNT else null
             }, delete = { delete(r, "Spending deleted.") }) {
                 Field("Amount", cents, true) { cents = it }
-                CategoryChips(category) { category = it }
+                CategoryChips(category, (CATEGORIES.keys + ownCategories(records) + r.str("category")).distinct()) { category = it }
                 Field("Note (optional)", note, tooLong = 200) { note = it }
                 DateField("Date", date, true) { date = it }
             }
@@ -203,7 +215,7 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
             Sheet(title, close, {
                 val c = parseCents(cents)
                 if (c == null) BAD_AMOUNT else if (form.sign < 0 && c > total) "You have ${money(total)} in savings." else {
-                    actions.save("saving", null, "${money(c)} ${if (form.sign > 0) "moved to" else "taken from"} savings.", R.drawable.ic_piggy_bank,
+                    actions.save("saving", null, "${money(c)} ${if (form.sign > 0) "moved to" else "taken from"} savings.${if (form.sign > 0) " Keep it up!" else ""}", R.drawable.ic_piggy_bank,
                         buildJsonObject { put("cents", c * form.sign); put("date", date); put("leftover", false) }, if (form.sign > 0) Tone.GOOD else Tone.WARN)
                     null
                 }
@@ -211,6 +223,20 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
                 Field("Amount", cents, true) { cents = it }
                 DateField("Date", date, true) { date = it }
             }
+        }
+        Form.Category -> {
+            var name by rememberSaveable { mutableStateOf("") }
+            Sheet("Add category", close, {
+                val own = ownCategories(records)
+                val n = name.trim()
+                if (n.isEmpty()) "Enter a name."
+                else if ((CATEGORIES.keys + own).any { it.equals(n, ignoreCase = true) }) "You already have $n."
+                else if (own.size >= 20) "You can have 20 categories of your own. Remove one in Settings first."
+                else {
+                    actions.save("settings", "settings", "$n added to your categories.", R.drawable.ic_tag, withCategories(records, own + n))
+                    null
+                }
+            }, "Add") { Field("Name", name, tooLong = 24) { name = it } }
         }
         Form.Plan -> {
             val s = settingsOf(records)
@@ -235,6 +261,7 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
     }
 }
 
+fun withCategories(records: List<Record>, names: List<String>) = JsonObject(settingsOf(records) + ("categories" to JsonArray(names.map { JsonPrimitive(it) })))
 fun newId() = java.util.UUID.randomUUID().toString()
 fun settingsOf(records: List<Record>): JsonObject = JsonObject(
     mapOf("currency" to JsonPrimitive("USD"), "savingsPlan" to JsonPrimitive(0), "goalName" to JsonPrimitive(""), "goalCents" to JsonPrimitive(0)) +

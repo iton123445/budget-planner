@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { summary, reminders, leftoverPrompt, parseCents, paydayReminders, dueIncome, salaryFor, upcomingBills } from '../public/calc.js';
+import { summary, reminders, leftoverPrompt, parseCents, paydayReminders, dueIncome, salaryFor, upcomingBills, plans, cheer } from '../public/calc.js';
 
 const cases = JSON.parse(readFileSync(new URL('../../shared/cases.json', import.meta.url)));
 for (const c of cases) test(c.name, () => {
@@ -9,6 +9,8 @@ for (const c of cases) test(c.name, () => {
   assert.deepEqual(reminders(c.records, c.today).map(({ name, due, days }) => ({ name, due, days })), c.reminders);
   assert.deepEqual(leftoverPrompt(c.records, c.today), c.prompt);
   if (c.upcoming) assert.deepEqual(upcomingBills(c.records, c.month).map(d => d.due), c.upcoming);
+  assert.equal(cheer(c.records, c.today, String), c.cheer);
+  if (c.plans) assert.deepEqual(plans(c.records).map(({ name, paid, of, left, cents, last }) => ({ name, paid, of, left, cents, last })), c.plans);
   if (!c.salary) return;
   assert.deepEqual(paydayReminders(c.records, c.today).map(r => ({ name: r.data.name, date: r.data.date })), c.paydays);
   assert.deepEqual(dueIncome(c.records, c.today).map(r => r.data.date), c.due);

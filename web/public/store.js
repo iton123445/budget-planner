@@ -81,6 +81,15 @@ export function restore(saved) {
   return back.length;
 }
 
+/** Erases every entry here and in the account. Empty deleted ones stay behind so other devices delete theirs too. False when the account is still to follow. */
+export async function clear(settings) {
+  await sync();
+  putAll([...records().filter(r => r.type !== 'settings' && !(r.deleted && !Object.keys(r.data).length)).map(r => ({ type: r.type, id: r.id, data: {}, deleted: true })),
+    { type: 'settings', id: 'settings', data: settings, deleted: false }]);
+  await sync();
+  return !state.pending.length;
+}
+
 async function post(path, body) {
   const res = await fetch('/api/' + path, { method: 'POST', headers: { authorization: `Bearer ${state.token || ''}` }, body: JSON.stringify(body) });
   const out = await res.json().catch(() => ({}));

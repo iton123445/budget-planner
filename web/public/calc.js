@@ -34,17 +34,46 @@ function duesUntil(records, month, bills = live(records, 'bill')) {
   const out = [];
   for (const b of bills) {
     const first = monthOf(b.data.due);
-    const day = b.data.due.slice(8);
-    for (let m = first; m <= month; m = addMonths(m, 1)) {
+    const day = b.data.due.slice(8), of = b.data.monthly && b.data.months || 0;
+    for (let m = first, part = 1; m <= month && (!of || part <= of); m = addMonths(m, 1), part++) {
       const end = lastDay(m);
       const due = `${m}-${day}` > end ? end : `${m}-${day}`;
       const payment = payments.get(b.data.monthly ? `${b.id}:${m}` : b.id);
-      out.push({ billId: b.id, month: m, name: b.data.name, due, cents: payment ? payment.data.cents : b.data.cents,
+      out.push({ billId: b.id, month: m, name: b.data.name, due, part, of, cents: payment ? payment.data.cents : b.data.cents,
         paidOn: payment ? payment.data.paidOn : null, paymentId: payment ? payment.id : null });
       if (!b.data.monthly) break;
     }
   }
   return out;
+}
+
+/** Bills paid over a set number of months: how far along each one is. */
+export function plans(records) {
+  return live(records, 'bill').filter(b => b.data.monthly && b.data.months > 0).map(b => {
+    const all = duesUntil(records, addMonths(monthOf(b.data.due), b.data.months - 1), [b]), paid = all.filter(d => d.paidOn), left = all.length - paid.length;
+    return { billId: b.id, name: b.data.name, each: b.data.cents, paid: paid.length, of: all.length, left, cents: left * b.data.cents, last: all.at(-1).due,
+      finishedOn: left ? null : paid.map(d => d.paidOn).sort().at(-1) };
+  }).sort((a, b) => a.last.localeCompare(b.last));
+}
+
+const EVERY_DAY = ['Small steps add up. Keep it up!', 'Every entry makes your money clearer. Keep going!', 'You’re looking after your money. Well done!'];
+/** One encouraging line for today, based on how the month is really going. Null until there is something to go on. */
+export function cheer(records, now, money) {
+  const month = monthOf(now), all = plans(records), s = summary(records, month), dues = billsFor(records, month);
+  if (!records.some(r => !r.deleted && r.type !== 'settings')) return null;
+  const finished = all.find(p => p.finishedOn && monthOf(p.finishedOn) === month), almost = all.find(p => p.left === 1);
+  if (finished) return `${finished.name} is fully paid. That’s ${money(finished.each)} a month you can keep. Well done!`;
+  if (s.free < 0) return 'This month is tight, but you can turn it around. Start with one thing you can skip.';
+  if (almost) return `One last payment and ${almost.name} is done. You’re almost there!`;
+  const day = Date.parse(now) / 86400000, goal = live(records, 'settings')[0]?.data.goalCents || 0;
+  const lines = [
+    dues.length > 0 && dues.every(d => d.paidOn) && 'Every bill this month is paid. Keep it up!',
+    goal > 0 && s.savingsTotal >= goal && 'You reached your savings goal. Well done!',
+    s.saved > 0 && `You saved ${money(s.saved)} this month. Keep it up!`,
+    ...all.filter(p => p.paid > 0 && p.left > 0).map(p => `${p.paid} of ${p.of} payments done on ${p.name}. Keep going!`),
+    EVERY_DAY[day % EVERY_DAY.length]
+  ].filter(Boolean);
+  return lines[day % lines.length];
 }
 
 /** Bills to show for a month: due in it, still unpaid from before, or paid during it. */

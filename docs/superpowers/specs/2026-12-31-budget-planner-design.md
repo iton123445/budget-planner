@@ -42,3 +42,7 @@ Builder's calls: the salary reminder comes on the day and for two days after, un
 - Backup to a file and restore on both; change password on the website; reset it with the setup code (logs out other devices).
 - The website opens without internet and keeps entries in IndexedDB.
 - Separate accounts. Anyone can ask for one; it stays locked until the owner (the first account) approves it. The owner can approve, decline, pause and remove people and make one-day, one-use password reset links, but the app never shows them anyone's entries.
+- A bill can run for a set number of months (`months` on the bill, 0 or missing means no end, counted from the first due date). Bills shows how many are paid and left; reminders say when it is the last payment.
+- One encouraging line on Home, chosen from how the month is really going (`cheer` in both calc files, checked by the shared cases).
+- Clear all data needs DELETE typed in. Entries become empty deleted ones, so their details leave the server and other devices follow. Login and currency stay.
+- Own spending categories live in the settings entry (`categories`, at most 20). Removing one keeps past spending.

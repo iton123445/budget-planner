@@ -68,7 +68,8 @@ fun monthName(month: String): String = YearMonth.parse(month).format(DateTimeFor
 fun shortMonth(month: String): String = YearMonth.parse(month).format(DateTimeFormatter.ofPattern("LLL"))
 fun dayName(date: String): String = LocalDate.parse(date).format(DateTimeFormatter.ofPattern("MMM d"))
 fun dueText(d: Due): String {
-    if (d.paidOn != null) return "Paid ${dayName(d.paidOn)}"
+    val part = if (d.of == 0) "" else if (d.part == d.of) ", last payment" else ", payment ${d.part} of ${d.of}"
+    if (d.paidOn != null) return "Paid ${dayName(d.paidOn)}$part"
     val n = daysBetween(today(), d.due!!)
     return when {
         n < 0 -> "Overdue by ${plural(-n, "day")}"
@@ -76,5 +77,5 @@ fun dueText(d: Due): String {
         n == 1 -> "Due tomorrow"
         n <= 14 -> "Due in $n days"
         else -> "Due ${dayName(d.due)}"
-    }
+    } + part
 }

@@ -10,11 +10,14 @@ import androidx.test.rule.GrantPermissionRule
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import org.junit.Assert.assertTrue
+import org.junit.FixMethodOrder
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runners.MethodSorters
 import java.io.File
 
 /** Uses the real app against a local copy of the server, filled by web/test/e2e.mjs. */
+@FixMethodOrder(MethodSorters.NAME_ASCENDING)
 class PlannerTest {
     @get:Rule(order = 0) val allow: GrantPermissionRule = GrantPermissionRule.grant(Manifest.permission.POST_NOTIFICATIONS)
     @get:Rule(order = 1) val app = createAndroidComposeRule<MainActivity>()
@@ -30,7 +33,7 @@ class PlannerTest {
         File(dir, "$name.png").outputStream().use { tools.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    @Test fun trackAMonth() {
+    @Test fun test1TrackAMonth() {
         app.onNodeWithTag("site").performTextReplacement("http://10.0.2.2:8787")
         app.onNodeWithTag("name").performTextInput("tester")
         app.onNodeWithTag("password").performTextInput("local-test-only-1")
@@ -84,4 +87,58 @@ class PlannerTest {
         picture("salary-days")
         app.waitUntil(30_000) { Store.state.value.pending.isEmpty() }
     }
+
+    /** Runs second: a phone paid over 8 months, then clearing everything and restoring it. */
+    @Test fun test2TrackAPlanThenClear() {
+        big("1,050.00")
+        app.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("New category"))
+        app.onNodeWithText("New category").performClick()
+        app.onNode(hasText("Name") and hasSetTextAction()).performTextInput("Pets")
+        app.onNode(hasText("Add") and hasClickAction() and hasAnyAncestor(isDialog())).performClick()
+        waitFor(hasText("Pets added to your categories", substring = true))
+        gone("added to your categories")
+        app.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("amount"))
+        app.onNodeWithTag("amount").performTextInput("5")
+        app.onNodeWithText("Add").performClick()
+        waitFor(hasText("spent on Pets", substring = true))
+        picture("category")
+        gone("spent on Pets")
+
+        openTab("Bills")
+        app.onNodeWithText("Add bill").performClick()
+        app.onNode(hasText("Name") and hasSetTextAction()).performTextInput("Phone")
+        app.onNode(hasText("Amount") and hasSetTextAction()).performTextInput("10")
+        app.onNodeWithText("For a number of months").performScrollTo().performClick()
+        app.onNodeWithText("Save").performScrollTo().performClick()
+        waitFor(hasText("Enter how many months", substring = true))
+        app.onNode(hasText("Months to pay") and hasSetTextAction()).performScrollTo().performTextInput("8")
+        picture("plan-form")
+        app.onNodeWithText("Save").performScrollTo().performClick()
+        waitFor(hasText("for 8 months", substring = true))
+        gone("for 8 months")
+        app.onNodeWithContentDescription("Mark Phone as paid").performClick()
+        waitFor(hasText("7 months left. Keep it up!", substring = true))
+        gone("Keep it up!")
+        waitFor(hasText("1 of 8 paid", substring = true))
+        picture("plan")
+        openTab("Home")
+        picture("cheer")
+        app.waitUntil(30_000) { Store.state.value.pending.isEmpty() }
+        val saved = Store.state.value.records.values.toList()
+
+        openTab("Settings")
+        app.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Clear all data") and hasClickAction())
+        picture("settings-lower")
+        app.onNode(hasText("Clear all data") and hasClickAction()).performClick()
+        app.onNodeWithText("Delete everything").assertIsNotEnabled()
+        app.onNodeWithTag("sure").performTextInput("DELETE")
+        picture("clear")
+        app.onNodeWithText("Delete everything").assertIsEnabled().performClick()
+        waitFor(hasText("All data cleared", substring = true))
+        val left = Store.state.value.records.values
+        assertTrue("$left", left.filter { it.type != "settings" }.all { it.deleted && it.data.isEmpty() } && Money(left.toList()).code == "PHP")
+        Store.restore(saved)
+        app.waitUntil(30_000) { Store.state.value.pending.isEmpty() }
+    }
+    private fun openTab(name: String) { app.onNode(hasText(name) and hasClickAction() and isSelectable()).performClick(); app.waitForIdle() }
 }

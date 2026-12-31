@@ -1,11 +1,12 @@
 import * as store from './store.js';
 import { makeBackup, readBackup } from './backup.js';
 import icons from './icons.js';
-import { summary, incomeFor, dueIncome, salaryFor, upcomingBills, billsFor, leftoverPrompt, parseCents, live, today, monthOf, addMonths, lastDay, daysBetween } from './calc.js';
+import { summary, incomeFor, dueIncome, salaryFor, upcomingBills, billsFor, plans, cheer, leftoverPrompt, parseCents, live, today, monthOf, addMonths, lastDay, daysBetween } from './calc.js';
 
 const root = document.getElementById('app'), dialog = document.getElementById('dialog');
 const CATEGORY_ICONS = { Food: 'utensils', Transport: 'bus', Shopping: 'shopping-bag', Health: 'heart-pulse', Fun: 'party-popper', Family: 'users', Other: 'ellipsis' };
 const CATEGORIES = Object.keys(CATEGORY_ICONS);
+const categoryIcon = c => Object.hasOwn(CATEGORY_ICONS, c) ? CATEGORY_ICONS[c] : 'tag';
 let tab = 'Home', month = monthOf(today()), ready = null, loadError = '', enter = '';
 // Animations follow the device unless chosen in Settings. The choice stays on this device.
 const systemCalm = matchMedia('(prefers-reduced-motion: reduce)');
@@ -35,7 +36,7 @@ function icon(name) {
   return svg;
 }
 
-const settings = () => ({ currency: 'USD', savingsPlan: 0, goalName: '', goalCents: 0, ...live(store.records(), 'settings')[0]?.data });
+const settings = () => ({ currency: 'USD', savingsPlan: 0, goalName: '', goalCents: 0, categories: [], ...live(store.records(), 'settings')[0]?.data });
 const money = cents => new Intl.NumberFormat(undefined, { style: 'currency', currency: settings().currency, currencyDisplay: 'narrowSymbol' }).format(cents / 100);
 const signed = cents => (cents > 0 ? '+' : cents < 0 ? '−' : '') + money(Math.abs(cents));
 const plainAmount = cents => cents ? (cents / 100).toFixed(2) : '';
@@ -43,9 +44,10 @@ const monthName = m => new Date(m + '-01T00:00').toLocaleDateString(undefined, {
 const dayName = d => new Date(d + 'T00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 function dueText(d) {
-  if (d.paidOn) return `Paid ${dayName(d.paidOn)}`;
+  const part = !d.of ? '' : d.part === d.of ? ', last payment' : `, payment ${d.part} of ${d.of}`;
+  if (d.paidOn) return `Paid ${dayName(d.paidOn)}${part}`;
   const n = daysBetween(today(), d.due);
-  return n < 0 ? `Overdue by ${plural(-n, 'day')}` : n === 0 ? 'Due today' : n === 1 ? 'Due tomorrow' : n <= 14 ? `Due in ${n} days` : `Due ${dayName(d.due)}`;
+  return (n < 0 ? `Overdue by ${plural(-n, 'day')}` : n === 0 ? 'Due today' : n === 1 ? 'Due tomorrow' : n <= 14 ? `Due in ${n} days` : `Due ${dayName(d.due)}`) + part;
 }
 const dateFor = () => month === monthOf(today()) ? today() : `${month}-01`;
 
@@ -178,27 +180,46 @@ function paydayForm(r) {
 }
 function billForm(r) {
   const d = r?.data || { name: '', cents: 0, due: dateFor(), monthly: true };
+  const now = !d.monthly ? 'once' : d.months ? 'months' : 'always';
+  const count = h('div', { class: 'col tight', hidden: now !== 'months' }, field('Months to pay', 'months', { type: 'number', inputMode: 'numeric', min: 1, max: 360, value: d.months || '', placeholder: '8' }),
+    h('p', { class: 'muted' }, r ? 'Counted from the first due date.' : 'Already started? Use your next due date and the months you have left.'));
+  const repeat = h('select', { name: 'repeat', onchange: e => { count.hidden = e.target.value !== 'months'; } },
+    [['always', 'Every month'], ['months', 'For a number of months'], ['once', 'Just once']].map(([value, text]) => h('option', { value, selected: value === now }, text)));
   openForm(r ? 'Edit bill' : 'Add bill', [
     field('Name', 'name', { value: d.name, required: true, maxLength: 80, placeholder: 'Internet' }), amount('Amount', 'cents', d.cents),
     field(r ? 'First due date' : 'Due date', 'due', { type: 'date', value: d.due, required: true }),
-    field('Repeats every month', 'monthly', { type: 'checkbox', checked: d.monthly }),
+    h('label', {}, 'How often', repeat), count,
     r && h('p', { class: 'muted' }, 'Deleting a bill stops it from now on. Payments you already made stay.')
   ], v => {
     const cents = parseCents(v.cents); if (!cents) return BAD_AMOUNT;
-    const name = v.name.trim() || 'Bill';
-    save('bill', { name, cents, due: v.due, monthly: !!v.monthly }, r?.id, r ? `${name} updated.` : `${name} added: ${money(cents)}, due ${dayName(v.due)}.`, 'receipt-text');
+    const name = v.name.trim() || 'Bill', months = v.repeat === 'months' ? Number(v.months) : 0;
+    if (v.repeat === 'months' && !(Number.isInteger(months) && months >= 1 && months <= 360)) return 'Enter how many months you’ll pay, from 1 to 360.';
+    save('bill', { name, cents, due: v.due, monthly: v.repeat !== 'once', months }, r?.id,
+      r ? `${name} updated.` : months ? `${name} added: ${money(cents)} for ${plural(months, 'month')}.` : `${name} added: ${money(cents)}, due ${dayName(v.due)}.`, 'receipt-text');
   }, r && (() => removeWithUndo(r, `Deleted ${r.data.name}.`)));
 }
 function expenseForm(r) {
   const d = r.data;
   openForm('Edit spending', [
-    amount('Amount', 'cents', d.cents), field('Category', 'category', { value: d.category }, CATEGORIES),
+    amount('Amount', 'cents', d.cents), field('Category', 'category', { value: d.category }, [...new Set([...CATEGORIES, ...settings().categories, d.category])]),
     field('Note (optional)', 'note', { value: d.note, maxLength: 200 }), pastDate(d.date)
   ], v => {
     const cents = parseCents(v.cents); if (!cents) return BAD_AMOUNT;
     if (v.date > today()) return NOT_YET;
     save('expense', { cents, category: v.category, note: v.note.trim(), date: v.date }, r.id, 'Spending updated.');
   }, () => removeWithUndo(r, 'Spending deleted.'));
+}
+/** Adds a spending category of the user's own and picks it. */
+function categoryForm() {
+  openForm('Add category', [field('Name', 'name', { required: true, maxLength: 24, autocomplete: 'off', placeholder: 'Pets' })], v => {
+    const s = settings(), name = v.name.trim();
+    if (!name) return 'Enter a name.';
+    if ([...CATEGORIES, ...s.categories].some(c => c.toLowerCase() === name.toLowerCase())) return `You already have ${name}.`;
+    if (s.categories.length >= 20) return 'You can have 20 categories of your own. Remove one in Settings first.';
+    save('settings', { ...s, categories: [...s.categories, name] }, 'settings', `${name} added to your categories.`, 'tag');
+    const quick = root.querySelector('.quick');
+    if (quick) quick.elements.category.value = name;
+  }, null, 'Add');
 }
 function savingForm(sign) {
   const total = summary(store.records(), month).savingsTotal;
@@ -207,7 +228,7 @@ function savingForm(sign) {
     const cents = parseCents(v.cents); if (!cents) return BAD_AMOUNT;
     if (v.date > today()) return NOT_YET;
     if (sign < 0 && cents > total) return `You have ${money(total)} in savings.`;
-    save('saving', { cents: cents * sign, date: v.date, leftover: false }, undefined, `${money(cents)} ${sign > 0 ? 'moved to' : 'taken from'} savings.`, 'piggy-bank', sign > 0 ? 'good' : 'warn');
+    save('saving', { cents: cents * sign, date: v.date, leftover: false }, undefined, `${money(cents)} ${sign > 0 ? 'moved to' : 'taken from'} savings.${sign > 0 ? ' Keep it up!' : ''}`, 'piggy-bank', sign > 0 ? 'good' : 'warn');
   }, null, sign > 0 ? 'Move to savings' : 'Take out');
 }
 function planForm() {
@@ -220,6 +241,12 @@ function planForm() {
     save('settings', { ...s, savingsPlan, goalCents, goalName: v.goalName.trim() }, 'settings', 'Savings plan updated.', 'piggy-bank');
   });
 }
+/** What to say after paying: how much of a plan is left, or that the month is done. */
+function wellDone(d) {
+  const plan = plans(store.records()).find(p => p.billId === d.billId);
+  if (plan) return plan.left ? ` ${plural(plan.left, 'month')} left. Keep it up!` : ' That was the last one. Fully paid, well done!';
+  return billsFor(store.records(), monthOf(today())).every(b => b.paidOn) ? ' Every bill this month is paid. Keep it up!' : '';
+}
 function togglePaid(d) {
   if (d.paidOn) {
     const p = store.records().find(r => r.id === d.paymentId);
@@ -227,7 +254,7 @@ function togglePaid(d) {
     toast(`${d.name} is unpaid again.`, p && (() => store.put(p.type, p.data, p.id)), 'undo-2', 'info');
   } else {
     store.put('payment', { billId: d.billId, name: d.name, cents: d.cents, month: d.month, paidOn: today() }, `${d.billId}:${d.month}`);
-    toast(`${d.name} is paid: ${money(d.cents)}.`, () => { const p = byId(`${d.billId}:${d.month}`); if (p) store.remove(p); });
+    toast(`${d.name} is paid: ${money(d.cents)}.${wellDone(d)}`, () => { const p = byId(`${d.billId}:${d.month}`); if (p) store.remove(p); });
   }
 }
 
@@ -284,6 +311,7 @@ function Home(all) {
     toast(`${money(prompt.cents)} ${saving ? 'moved to savings' : 'carried over to this month'}.`, () => [id, moved].map(byId).filter(Boolean).forEach(store.remove), saving ? 'piggy-bank' : 'check');
   };
   const waiting = current ? dueIncome(all, today()).reverse() : [];
+  const line = current && cheer(all, today(), money);
   const quick = h('form', { class: 'quick', onsubmit: e => {
     e.preventDefault();
     const v = Object.fromEntries(new FormData(quick)), cents = parseCents(v.cents), box = quick.elements.cents;
@@ -291,10 +319,10 @@ function Home(all) {
     quick.reset();
     const date = dateFor(), id = crypto.randomUUID();
     store.put('expense', { cents, category: v.category, note: '', date }, id);
-    toast(`${money(cents)} spent on ${v.category}.${freeNow(date)}`, () => { if (byId(id)) store.remove(byId(id)); }, CATEGORY_ICONS[v.category], 'warn');
+    toast(`${money(cents)} spent on ${v.category}.${freeNow(date)}`, () => { if (byId(id)) store.remove(byId(id)); }, categoryIcon(v.category), 'warn');
   } }, h('h2', {}, 'Log spending'),
-  h('fieldset', { class: 'chips' }, h('legend', {}, 'Category'), CATEGORIES.map(c =>
-    h('label', { class: 'chip' }, h('input', { type: 'radio', name: 'category', value: c, defaultChecked: c === 'Food' }), icon(CATEGORY_ICONS[c]), c))),
+  h('fieldset', { class: 'chips' }, h('legend', {}, 'Category'), [...CATEGORIES, ...settings().categories].map(c =>
+    h('label', { class: 'chip' }, h('input', { type: 'radio', name: 'category', value: c, defaultChecked: c === 'Food' }), icon(categoryIcon(c)), c)), h('button', { type: 'button', class: 'chip new-chip', onclick: categoryForm }, icon('plus'), 'New category')),
   h('div', { class: 'add' }, amount('Amount', 'cents', 0), h('button', { class: 'main' }, 'Add')));
   quick.elements.cents.addEventListener('input', e => e.target.setCustomValidity(''));
 
@@ -324,13 +352,24 @@ function Home(all) {
       splitBar([['bills', 'Bills', s.bills], ['savings', 'Savings', Math.max(0, saved)], ['spent', 'Spent', s.spent], ['left', 'Free', Math.max(0, s.free)]]),
       h('div', { class: 'legend' }, legend('bills', 'Bills', s.bills, 'Bills'), legend('savings', 'Savings', saved, 'Savings'), legend('spent', 'Spent', s.spent, 'Money'), legend('left', 'Free', Math.max(0, s.free))),
       s.expected > 0 && h('p', { class: 'muted' }, `${money(s.expected)} more is expected this month. It isn’t counted yet.`)),
+    line && h('p', { class: 'cheer' }, icon('party-popper'), h('span', {}, line)),
     quick),
   h('div', { class: 'col' }, section('Bills to pay', coming.map(billItem), 'Nothing left to pay this month.', addButton('Add bill', () => billForm())))];
 }
+function planItem(p) {
+  const bill = byId(p.billId);
+  const li = item(iconTile(p.left ? 'receipt-text' : 'check', p.left ? '' : 'good'), p.name, p.left ? `${p.paid} of ${p.of} paid, ${plural(p.left, 'month')} left. Last one ${dayName(p.last)}, ${p.last.slice(0, 4)}.` : `All ${p.of} paid. Well done!`,
+    p.left ? [amountText(money(p.cents)), h('small', { class: 'muted' }, 'left to pay')] : amountText('Done', 'good'), () => billForm(bill));
+  li.querySelector('.what').append(goalBar(p.paid / p.of));
+  li.classList.add('plan');
+  return li;
+}
 function Bills(all) {
+  const running = plans(all).filter(p => p.left || monthOf(p.finishedOn) === monthOf(today()));
   const list = billsFor(all, month), s = summary(all, month);
   return [section('Bills', list.map(billItem), 'No bills this month. Add rent, internet or anything with a due date.', addButton('Add bill', () => billForm())),
     list.length > 0 && h('p', { class: 'muted' }, `${money(s.unpaid)} still to pay out of ${money(s.bills)}.`),
+    running.length > 0 && section('Payment plans', running.map(planItem)),
     month === monthOf(today()) && upcomingBills(all, month).length > 0 && section('Coming up', upcomingBills(all, month).map(billItem))];
 }
 // Received salary for the last six months; tapping a month opens it.
@@ -348,7 +387,7 @@ function salaryChart(all) {
 function Money(all) {
   const of = type => live(all, type).filter(r => monthOf(r.data.date) === month).sort((a, b) => b.data.date.localeCompare(a.data.date));
   const spent = of('expense'), salary = salaryFor(all, month), pay = incomeFor(all, month);
-  const totals = CATEGORIES.map(c => [c, spent.reduce((t, r) => t + (r.data.category === c ? r.data.cents : 0), 0)]).filter(c => c[1]).sort((a, b) => b[1] - a[1]);
+  const totals = [...new Set(spent.map(r => r.data.category))].map(c => [c, spent.reduce((t, r) => t + (r.data.category === c ? r.data.cents : 0), 0)]).filter(c => c[1]).sort((a, b) => b[1] - a[1]);
   return [
     (salary.count > 0 || live(all, 'payday').length > 0) && h('section', { class: 'hero fine' },
       h('div', {}, h('h2', {}, 'Salary this month'), h('p', { class: 'big num' }, money(salary.received + salary.expected)),
@@ -357,8 +396,8 @@ function Money(all) {
     section('Income', pay.map(r => flash(item(iconTile('arrow-down-left', r.data.received ? 'good' : ''), r.data.name, `${r.data.received ? 'Received' : 'Expected'} ${dayName(r.data.date)}`,
       [r.data.received ? inOut(r.data.cents) : amountText(money(r.data.cents), 'muted'), !r.data.received && h('button', { class: 'small pay', disabled: r.data.date > today(), title: r.data.date > today() ? 'Not arrived yet' : '', onclick: () => receive(r) }, 'Received')], () => incomeForm(r)), r)),
     'No income this month yet.', addButton('Add income', () => incomeForm())),
-    totals.length > 0 && section('Spending by category', totals.map(([c, v]) => item(iconTile(CATEGORY_ICONS[c]), c, '', amountText(money(v))))),
-    section('Spending', spent.map(r => flash(item(iconTile(CATEGORY_ICONS[r.data.category] || 'ellipsis'), r.data.note || r.data.category, `${r.data.note ? r.data.category + ', ' : ''}${dayName(r.data.date)}`, inOut(-r.data.cents), () => expenseForm(r)), r)),
+    totals.length > 0 && section('Spending by category', totals.map(([c, v]) => item(iconTile(categoryIcon(c)), c, '', amountText(money(v))))),
+    section('Spending', spent.map(r => flash(item(iconTile(categoryIcon(r.data.category)), r.data.note || r.data.category, `${r.data.note ? r.data.category + ', ' : ''}${dayName(r.data.date)}`, inOut(-r.data.cents), () => expenseForm(r)), r)),
       'No spending this month. Log it from Home.')
   ];
 }
@@ -470,6 +509,20 @@ async function restoreBackup(file) {
     toast(n ? `${n === 1 ? '1 entry' : `${n} entries`} restored.` : 'Everything in this backup is already here.');
   } catch (err) { toast(err.message, null, 'ellipsis', 'warn'); }
 }
+function clearForm() {
+  openForm('Clear all data?', [
+    h('p', {}, 'This deletes all your income, salary days, bills, spending, savings and your own categories, on every device you use.'),
+    h('p', { class: 'warn' }, h('strong', {}, 'This can’t be undone.'), ' Without a backup, your entries are gone for good.'),
+    h('p', { class: 'muted' }, 'Your login and currency stay.'),
+    h('button', { type: 'button', onclick: downloadBackup }, 'Download a backup first'),
+    field('Type DELETE to confirm', 'sure', { autocomplete: 'off', autocapitalize: 'characters', spellcheck: false })
+  ], async v => {
+    if (v.sure.trim().toUpperCase() !== 'DELETE') return 'Type DELETE to clear everything.';
+    const everywhere = await store.clear({ currency: settings().currency, savingsPlan: 0, goalName: '', goalCents: 0 });
+    toast(everywhere ? 'All data cleared. You can start fresh.' : 'Cleared here. Your account and other devices will follow when you’re online.', null, 'trash-2', 'warn');
+  }, null, 'Delete everything');
+  dialog.querySelector('.main').classList.add('risk');
+}
 const currencyNames = new Intl.DisplayNames(undefined, { type: 'currency' });
 const currencies = () => Intl.supportedValuesOf('currency');
 function Settings() {
@@ -478,6 +531,9 @@ function Settings() {
   return [h('section', {}, h('div', { class: 'row' }, h('h2', {}, 'Salary days'), addButton('Add', () => paydayForm())),
     paydays.length ? h('ul', { class: 'list' }, paydays.map(r => flash(item(iconTile('wallet', 'good'), r.data.name, `${scheduleText(r.data)}. ${r.data.notify ? 'Reminder on' : 'Reminder off'}.`, amountText(money(r.data.cents)), () => paydayForm(r)), r)))
       : h('p', { class: 'empty' }, 'Add the days you get paid, like every Friday or the 15th and 30th. They’ll show up in your income.')),
+  section('Your spending categories', s.categories.map(c => item(iconTile('tag'), c, '', h('button', { class: 'plain danger', 'aria-label': `Remove ${c}`,
+    onclick: () => save('settings', { ...s, categories: s.categories.filter(x => x !== c) }, 'settings', `${c} removed. Past spending keeps it.`, 'trash-2', 'warn') }, 'Remove'))),
+  'Add your own, like Pets or School, to use with the usual ones.', addButton('Add', categoryForm)),
   h('section', { class: 'col' }, h('h2', {}, 'General'),
     field('Currency', 'currency', { value: s.currency, onchange: e => save('settings', { ...s, currency: e.target.value }, 'settings', `Amounts now show in ${e.target.value}.`, 'wallet') }, currencies()),
     h('label', {}, 'Animations on this device', h('select', { onchange: e => { localStorage.setItem('budget-motion', e.target.value); applyMotion(); toast({ on: 'Animations are on.', off: 'Animations are off.', device: 'Animations now follow your device.' }[e.target.value], null, 'settings', 'info'); } },
@@ -492,7 +548,9 @@ function Settings() {
       const n = store.pendingCount();
       if (n && !confirm(`${plural(n, 'entry').replace('entrys', 'entries')} not synced yet will be lost. Log out anyway?`)) return;
       tab = 'Home'; people = null; store.logout().then(boot).then(() => toast('You’re logged out.', null, 'check', 'info'));
-    } }, 'Log out'))))];
+    } }, 'Log out'))),
+    h('div', { class: 'col tight' }, h('h2', {}, 'Clear all data'), h('p', { class: 'muted' }, 'Deletes every entry and starts fresh. This can’t be undone.'),
+      h('div', { class: 'buttons' }, h('button', { class: 'danger', onclick: clearForm }, 'Clear all data'))))];
 }
 
 // mode: 'login', 'setup' (first time), 'join' (ask for an account), 'waiting' (asked) or 'reset' (forgotten password)
@@ -608,8 +666,8 @@ function render() {
     if (ready !== null) root.replaceChildren(loginScreen(ready ? screen : 'setup'));
     return;
   }
-  // Keep a half-typed amount when a sync redraws the page.
-  const typed = root.querySelector('.quick')?.elements, keep = typed && document.activeElement === typed.cents ? [typed.cents.value, typed.category.value] : null;
+  // Keep a half-typed amount and its category when the page is redrawn.
+  const typed = root.querySelector('.quick')?.elements, keep = typed && [typed.cents.value, typed.category.value, document.activeElement === typed.cents];
   const move = n => () => showMonth(addMonths(month, n));
   const asking = store.waiting();
   if (!tabs().includes(tab)) tab = 'Home';
@@ -620,7 +678,7 @@ function render() {
     h('nav', { 'aria-label': 'Sections' }, h('img', { class: 'brand', src: '/icon.svg', alt: 'Budget planner' }), tabs().map(t => h('button', { 'aria-current': t === tab ? 'page' : null, onclick: () => go(t) }, icon(TAB_ICONS[t]), t, t === 'People' && asking > 0 && h('span', { class: 'badge', 'aria-label': `${asking} waiting` }, String(asking)))))].filter(Boolean));
   enter = '';
   const next = root.querySelector('.quick')?.elements;
-  if (keep?.[0] && next) { next.cents.value = keep[0]; next.category.value = keep[1]; next.cents.focus(); }
+  if (keep && next) { next.cents.value = keep[0]; next.category.value = keep[1]; if (keep[2]) next.cents.focus(); }
 }
 
 async function boot() {

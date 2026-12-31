@@ -21,8 +21,11 @@ if (process.argv[2] === 'seed') {
 } else {
   const { token } = await post('login', { name: 'tester', key });
   const { changes } = await post('sync', { since: 0, changes: [] }, token);
-  assert.equal(changes.find(r => r.type === 'expense')?.data.cents, 5000);
+  assert.deepEqual(changes.filter(r => r.type === 'expense').map(r => [r.data.category, r.data.cents]).sort(), [['Food', 5000], ['Pets', 500]]);
+  assert.deepEqual(changes.find(r => r.id === 'settings').data.categories, ['Pets']);
   assert.equal(changes.find(r => r.id === `b1:${today().slice(0, 7)}`)?.type, 'payment');
   assert.equal(changes.find(r => r.id === `p1:${today()}`)?.data.received, true);
+  const phone = changes.find(r => r.type === 'bill' && r.data.months === 8);
+  assert.equal(changes.find(r => r.data.billId === phone?.id && !r.deleted)?.data.cents, 1000);
   console.log('The phone app and the server agree.');
 }

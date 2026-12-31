@@ -18,7 +18,10 @@ data class Record(val id: String, val type: String, val updatedAt: Long = 0, val
     val date get() = str("date")
 }
 
-data class Due(val billId: String, val month: String, val name: String, val due: String?, val cents: Long, val paidOn: String?, val paymentId: String?)
+data class Due(val billId: String, val month: String, val name: String, val due: String?, val cents: Long, val paidOn: String?, val paymentId: String?, val part: Int = 0, val of: Int = 0)
+data class Plan(val billId: String, val name: String, val each: Long, val paid: Int, val of: Int, val cents: Long, val last: String, val finishedOn: String?) {
+    val left get() = of - paid
+}
 data class Summary(
     val carried: Long, val received: Long, val expected: Long, val bills: Long, val unpaid: Long,
     val saved: Long, val reserve: Long, val spent: Long, val savingsTotal: Long
@@ -44,11 +47,42 @@ private fun duesUntil(records: List<Record>, month: String, bills: List<Record> 
         val first = monthOf(b.str("due"))
         val day = b.str("due").drop(8).toInt()
         val months = if (b.flag("monthly")) generateSequence(first) { addMonths(it, 1) } else sequenceOf(first)
-        months.takeWhile { it <= month }.map { m ->
+        val of = if (b.flag("monthly")) b.num("months").toInt() else 0
+        (if (of > 0) months.take(of) else months).takeWhile { it <= month }.mapIndexed { i, m ->
             val p = payments[if (b.flag("monthly")) "${b.id}:$m" else b.id]
-            Due(b.id, m, b.str("name"), onDay(m, day), p?.cents ?: b.cents, p?.str("paidOn"), p?.id)
+            Due(b.id, m, b.str("name"), onDay(m, day), p?.cents ?: b.cents, p?.str("paidOn"), p?.id, i + 1, of)
         }.toList()
     }
+}
+
+/** Bills paid over a set number of months: how far along each one is. */
+fun plans(records: List<Record>): List<Plan> = records.live("bill").filter { it.flag("monthly") && it.num("months") > 0 }.map { b ->
+    val all = duesUntil(records, addMonths(monthOf(b.str("due")), b.num("months").toInt() - 1), listOf(b))
+    val paid = all.filter { it.paidOn != null }
+    Plan(b.id, b.str("name"), b.cents, paid.size, all.size, (all.size - paid.size) * b.cents, all.last().due!!, if (paid.size == all.size) paid.maxOf { it.paidOn!! } else null)
+}.sortedBy { it.last }
+
+private val EVERY_DAY = listOf("Small steps add up. Keep it up!", "Every entry makes your money clearer. Keep going!", "You\u2019re looking after your money. Well done!")
+/** One encouraging line for today, based on how the month is really going. Null until there is something to go on. */
+fun cheer(records: List<Record>, now: String, money: (Long) -> String): String? {
+    val month = monthOf(now)
+    val all = plans(records)
+    val s = summary(records, month)
+    if (records.none { !it.deleted && it.type != "settings" }) return null
+    all.find { it.finishedOn != null && monthOf(it.finishedOn) == month }?.let { return "${it.name} is fully paid. That\u2019s ${money(it.each)} a month you can keep. Well done!" }
+    if (s.free < 0) return "This month is tight, but you can turn it around. Start with one thing you can skip."
+    all.find { it.left == 1 }?.let { return "One last payment and ${it.name} is done. You\u2019re almost there!" }
+    val day = LocalDate.parse(now).toEpochDay()
+    val dues = billsFor(records, month)
+    val goal = records.live("settings").firstOrNull()?.num("goalCents") ?: 0L
+    val lines = buildList {
+        if (dues.isNotEmpty() && dues.all { it.paidOn != null }) add("Every bill this month is paid. Keep it up!")
+        if (goal > 0 && s.savingsTotal >= goal) add("You reached your savings goal. Well done!")
+        if (s.saved > 0) add("You saved ${money(s.saved)} this month. Keep it up!")
+        all.filter { it.paid > 0 && it.left > 0 }.forEach { add("${it.paid} of ${it.of} payments done on ${it.name}. Keep going!") }
+        add(EVERY_DAY[(day % EVERY_DAY.size).toInt()])
+    }
+    return lines[(day % lines.size).toInt()]
 }
 
 /** Bills to show for a month: due in it, still unpaid from before, or paid during it. */
