@@ -434,7 +434,7 @@ private fun Entry(modifier: Modifier, tile: @Composable () -> Unit, title: Strin
             if (!sub.isNullOrEmpty()) Text(sub, color = subColor, style = MaterialTheme.typography.bodyMedium)
         }
         Column(horizontalAlignment = Alignment.End) {
-            Text(amount, color = color, fontWeight = FontWeight.Bold, maxLines = 1)
+            if (amount.isNotEmpty()) Text(amount, color = color, fontWeight = FontWeight.Bold, maxLines = 1)
             button?.invoke()
         }
     }
