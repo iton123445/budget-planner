@@ -157,8 +157,8 @@ main.fade { animation: appear .2s; } main.next { animation: from-right .25s ease
 @media (min-width: 76rem) { .legend { grid-template-columns: repeat(4, 1fr); } }
 @media (max-width: 26rem) { h1 { font-size: 1.1875rem; } .month { gap: .25rem; } .month .round { width: 44px; } .pick { gap: .25rem; } .payday .row { flex-wrap: wrap; } .payday .what { flex-basis: 100%; } .payday .row .main { flex: 1; } .hero { padding: 1.25rem; } }
 @media (max-width: 59.99rem) and (max-height: 30rem) { nav { padding: 0 .25rem env(safe-area-inset-bottom); } nav button { flex-direction: row; min-height: 44px; } nav button .icon { width: 36px; height: 26px; } #app { padding-bottom: 5rem; } }
-/* A tap on the logo always plays it. */
-.calm :not(.tapped, .tapped *), .calm ::backdrop { transition: none !important; animation: none !important; }
+/* The logo's small jump plays even when the device asks for less motion; app.js stops it when the planner's own setting is off. */
+.calm :not(.mark, .mark *), .calm ::backdrop { transition: none !important; animation: none !important; }
 @media (max-width: 26rem) { .people .list .end:has(button) { flex: 1 0 100%; flex-direction: row; justify-content: flex-end; } }
 @keyframes tile { from { transform: scale(0); } }
 @keyframes land { 30% { transform: scale(1.1, .9); } 60% { transform: scale(.95, 1.06); } }

@@ -496,7 +496,7 @@ function Settings() {
 }
 
 // mode: 'login', 'setup' (first time), 'join' (ask for an account), 'waiting' (asked) or 'reset' (forgotten password)
-/** The logo in three pieces that jump together. Plays once per visit, and again when tapped. */
+/** The logo in three pieces that jump together. Plays when the page opens, every 8 seconds, and when tapped. */
 const LOGO = [['stem','M5 0h4a5 5 0 0 1 5 5v44a5 5 0 0 1-5 5h-4a5 5 0 0 1-5-5v-44a5 5 0 0 1 5-5z'],['top','M22 0h9.5a12.5 12.5 0 0 1 0 25h-9.5a4 4 0 0 1-4-4v-17a4 4 0 0 1 4-4z'],['base','M22 29h19.5a12.5 12.5 0 0 1 0 25h-19.5a4 4 0 0 1-4-4v-17a4 4 0 0 1 4-4z']];
 let logoPlayed = false;
 function logo() {
@@ -504,10 +504,16 @@ function logo() {
   const svg = make('svg', { viewBox: '0 0 108 108', 'aria-hidden': 'true' }), parts = make('g', { transform: 'translate(24.3 24.3) scale(1.1)' });
   parts.append(...LOGO.map(([name, d]) => make('path', { class: name, d })));
   svg.append(make('rect', { width: 108, height: 108, rx: 25 }), parts);
-  const button = h('button', { type: 'button', class: logoPlayed ? 'mark' : 'mark play', 'aria-label': 'Play the logo animation', onclick: () => { button.classList.remove('play'); void button.offsetWidth; button.classList.add('play', 'tapped'); } }, svg);
+  const button = h('button', { type: 'button', class: logoPlayed || motion() === 'off' ? 'mark' : 'mark play', 'aria-label': 'Play the logo animation', onclick: () => playLogo(button) }, svg);
   logoPlayed = true;
   return button;
 }
+function playLogo(mark) { mark.classList.remove('play'); void mark.offsetWidth; mark.classList.add('play'); }
+setInterval(() => {
+  const mark = root.querySelector('.mark');
+  // Not while someone types, and never when animations are turned off in the planner's settings.
+  if (mark && !document.hidden && motion() !== 'off' && !document.activeElement?.matches('input, select')) playLogo(mark);
+}, 8000);
 let askedName = '';
 function loginScreen(mode) {
   if (mode === 'waiting') return h('main', { class: 'login' }, logo(), h('h1', {}, 'Request sent'),

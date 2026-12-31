@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
@@ -84,14 +86,21 @@ private val LOGO = listOf(
     Piece(Color(0xFFF6C044), "M22 0h9.5a12.5 12.5 0 0 1 0 25h-9.5a4 4 0 0 1-4-4v-17a4 4 0 0 1 4-4z", Offset(31f, 12.5f), Offset(38f, -26f), 95f, 400f),
     Piece(Color(0xFF3FCF8E), "M22 29h19.5a12.5 12.5 0 0 1 0 25h-19.5a4 4 0 0 1-4-4v-17a4 4 0 0 1 4-4z", Offset(36f, 41.5f), Offset(34f, 30f), -120f, 500f))
 
-/** The pieces wait apart, then jump together. Tap to see it again; the phone's own "remove animations" setting skips it. */
+/** The pieces wait apart, then jump together. It repeats every 8 seconds unless [still], and on a tap; the phone's own "remove animations" setting skips it. */
 @Composable
-private fun Logo(modifier: Modifier) {
+private fun Logo(modifier: Modifier, still: Boolean) {
+    val quiet by rememberUpdatedState(still)
     var plays by remember { mutableIntStateOf(0) }
     val time = remember { Animatable(0f) }
     val shapes = remember { LOGO.map { PathParser().parsePathString(it.path).toPath() } }
     val brand = colorResource(R.color.brand)
-    LaunchedEffect(plays) { time.snapTo(0f); time.animateTo(1800f, tween(1800, easing = LinearEasing)) }
+    LaunchedEffect(plays) {
+        while (true) {
+            time.snapTo(0f)
+            time.animateTo(1800f, tween(1800, easing = LinearEasing))
+            do delay(8_000) while (quiet)
+        }
+    }
     Canvas(modifier.size(88.dp).clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Play the logo animation") { plays++ }) {
         val ms = time.value
         val unit = size.width / 108f
@@ -128,6 +137,7 @@ private fun Login(state: State, status: SyncStatus, loggingIn: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
+    var typing by remember { mutableStateOf(false) }
     val canSubmit = !busy && site.isNotBlank() && name.isNotBlank() && password.isNotEmpty()
     val submit: () -> Unit = {
         busy = true; problem = ""; loggingIn(); focus.clearFocus()
@@ -139,8 +149,8 @@ private fun Login(state: State, status: SyncStatus, loggingIn: () -> Unit) {
             busy = false
         }
     }
-    Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(16.dp, Alignment.CenterVertically)) {
-        Logo(Modifier.align(Alignment.CenterHorizontally))
+    Column(Modifier.fillMaxSize().onFocusChanged { typing = it.hasFocus }.systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(16.dp, Alignment.CenterVertically)) {
+        Logo(Modifier.align(Alignment.CenterHorizontally), still = typing)
         Text("Budget planner", Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         Text(if (status.loggedOut) status.text else "Log in with your username and password from the website. New here? Open the website in a browser and ask for an account first.", Modifier.fillMaxWidth(), color = LocalPalette.current.muted, textAlign = TextAlign.Center)
         OutlinedTextField(site, { site = it }, Modifier.fillMaxWidth().testTag("site"), label = { Text("Website address") }, singleLine = true, shape = RoundedCornerShape(12.dp),
