@@ -26,11 +26,17 @@ export const ready = (async () => {
 })();
 
 /** Saves the given rows and the login in one step. */
-async function save(ids = [], sent = []) {
+async function save(ids = [], sent = [], newLogin = false) {
   list = null;
   if (!db) return;
   try {
     const tx = db.transaction(['records', 'pending', 'meta'], 'readwrite');
+    const saved = await done(tx.objectStore('meta').get('login'));
+    if (!newLogin && (saved?.token ?? null) !== state.token) {
+      // Another tab logged out or in meanwhile. Follow it instead of bringing the old login back.
+      if (saved?.token && saved.user?.id === state.user?.id) state.token = saved.token;
+      else { await follow(); return; }
+    }
     for (const id of ids) tx.objectStore('records').put(state.records[id]);
     for (const id of ids) if (state.pending.includes(id)) tx.objectStore('pending').put(1, id);
     for (const id of sent) tx.objectStore('pending').delete(id);
@@ -41,11 +47,20 @@ async function save(ids = [], sent = []) {
   } catch (e) { console.error(e); unsaved = true; status.text = NOT_SAVED; changed(); }
 }
 function changed() { listeners.forEach(f => f()); }
-tabs.onmessage = async () => { await load(); changed(); };
+async function follow() {
+  const token = state.token;
+  await load();
+  if (state.token !== token) { status.text = ''; status.loggedOut = false; }
+  changed();
+}
+tabs.onmessage = follow;
 export const onChange = f => listeners.add(f);
 export const records = () => list ||= Object.values(state.records);
 /** { id, name, owner } of whoever is logged in; null until the first sync. */
 export const user = () => state.user;
+/** How many people wait for the owner's approval. */
+let asking = 0;
+export const waiting = () => state.user?.owner ? asking : 0;
 export const loggedIn = () => !!state.token;
 export const pendingCount = () => state.pending.length;
 
@@ -88,6 +103,7 @@ async function run() {
       // Someone logged out or switched account meanwhile: this answer isn't for them.
       if (state.token !== token) return;
       if (JSON.stringify(out.user) !== JSON.stringify(state.user)) { state.user = out.user; news = true; }
+      if ((out.waiting ?? 0) !== asking) { asking = out.waiting ?? 0; news = true; }
       // An entry edited again while it was being sent stays pending.
       const ok = new Set(sent.filter(r => state.records[r.id] === r || state.records[r.id]?.updatedAt === r.updatedAt).map(r => r.id));
       state.pending = state.pending.filter(id => !ok.has(id));
@@ -136,12 +152,16 @@ export async function reset(code, password) {
   const salt = newSalt();
   await start(await post('reset', { code: code.trim(), salt, key: await stretch(password, salt) }));
 }
-/** path is 'setup' for the first account, 'join' for someone with an invite. */
-export async function create(path, code, name, password, settings) {
+export async function setup(code, name, password, settings) {
   if (state.pending.length) throw new Error(LEFT_BEHIND);
   const salt = newSalt();
-  await start(await post(path, { code: code.trim(), name, salt, key: await stretch(password, salt) }));
+  await start(await post('setup', { code: code.trim(), name, salt, key: await stretch(password, salt) }));
   put('settings', settings, 'settings');
+}
+/** Asks for an account. It can't be used until the owner approves it. */
+export async function join(about, name, password, currency) {
+  const salt = newSalt();
+  await post('join', { about, name, currency, salt, key: await stretch(password, salt) });
 }
 export async function rename(name) {
   state.user = (await post('rename', { name })).user;
@@ -149,8 +169,9 @@ export async function rename(name) {
 }
 // Only the owner can use these.
 export const people = () => post('people', {});
-export const invite = id => post('invite', id ? { id } : {});
-export const cancelInvites = () => post('uninvite', {});
+export const setAccess = (id, status) => post('access', { id, status });
+export const resetLink = id => post('reset-link', { id });
+export const declineAll = () => post('decline-all', {});
 export const removePerson = id => post('remove', { id });
 
 const LEFT_BEHIND = 'This device has entries from another account that haven’t synced. Log in to that account first, or remove them below.';
@@ -162,7 +183,7 @@ async function start({ token, user }) {
     await wipe();
   }
   state.token = token; state.user = user; status.text = ''; status.loggedOut = false;
-  await save(); await running; await sync(); changed();
+  await save([], [], true); await running; await sync(); changed();
   // Asks the browser not to clear the entries when space runs low.
   navigator.storage?.persist?.().catch(() => {});
 }

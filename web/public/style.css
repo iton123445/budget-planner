@@ -24,7 +24,12 @@ main { display: grid; gap: 2rem; }
 main > *, .col > * { min-width: 0; }
 .col { display: grid; gap: 2rem; align-content: start; min-width: 0; }
 .col.tight { gap: .75rem; }
-.people .list li { flex-wrap: wrap; }
+.people .list li { flex-wrap: wrap; } .people .what { flex-basis: 12rem; } .people .end { flex-wrap: wrap; gap: .5rem; margin-left: auto; }
+.counts { display: grid; grid-template-columns: repeat(3, 1fr); gap: .75rem; }
+.count { display: grid; gap: .125rem; padding: 1rem; border-radius: 20px; background: var(--panel); font-weight: 500; } .count strong { font-size: 1.75rem; line-height: 1.1; font-weight: 750; }
+.count.ask, .notice.ask, .tile.ask { background: var(--low-bg); } .count.ask strong, .tile.ask { color: var(--low); } .count.ok { background: var(--good-bg); } .count.ok strong { color: var(--good); } .count.off { background: var(--warn-bg); } .count.off strong { color: var(--warn); }
+main.two > .notice.ask { grid-column: 1 / -1; }
+.badge { position: absolute; top: 2px; left: calc(50% + 6px); min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--warn); color: var(--bg); font-size: .75rem; line-height: 20px; font-weight: 700; }
 .row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
 .month { margin-bottom: 1.25rem; } .month > div { display: flex; flex-shrink: 0; }
 .buttons { display: flex; flex-wrap: wrap; gap: .75rem; }
@@ -109,7 +114,7 @@ button.key:hover { background: var(--panel); }
 
 nav { position: fixed; inset: auto 0 0; z-index: 1; background: var(--panel); border-top: 1px solid var(--line); display: flex; justify-content: space-around; padding: .375rem .25rem calc(.375rem + env(safe-area-inset-bottom)); }
 .brand { display: none; width: 48px; height: 48px; margin: 0 auto .75rem; }
-nav button { flex: 1; flex-direction: column; gap: .125rem; min-height: 54px; padding: 0; background: none; color: var(--muted); font-size: .75rem; }
+nav button { position: relative; flex: 1; min-width: 0; flex-direction: column; gap: .125rem; min-height: 54px; padding: 0; background: none; color: var(--muted); font-size: .75rem; }
 nav button .icon { width: 52px; height: 28px; padding: 3px 0; border-radius: 999px; }
 nav button[aria-current] { color: var(--ink); } nav button[aria-current] .icon { background: var(--hero); color: var(--accent); }
 
@@ -117,7 +122,12 @@ dialog { border: 0; background: var(--panel); color: var(--ink); padding: 1.5rem
 dialog form { min-width: 0; }
 dialog::backdrop { background: rgb(10 14 28 / .55); }
 .login { max-width: 24rem; margin: 10vh auto 0; gap: 1.5rem; }
-.login .mark { width: 56px; height: 56px; border-radius: 16px; }
+.login > .mark { justify-self: center; width: 88px; height: 88px; padding: 0; background: none; border-radius: 24px; }
+.login > h1, .login > p { text-align: center; }
+.mark svg { width: 100%; height: 100%; overflow: visible; } .mark rect { fill: #10382b; } .mark path { transform-box: fill-box; transform-origin: center; }
+.stem { fill: #fff; } .top { fill: #f6c044; } .base { fill: #3fcf8e; }
+.play svg { animation: land .4s 1.35s ease-out; } .play rect { transform-origin: center; animation: tile .45s cubic-bezier(.3, 1.5, .6, 1) backwards; }
+.play path { animation: 1.1s .3s backwards; } .play .stem { animation-name: stem; } .play .top { animation-name: top; animation-delay: .4s; } .play .base { animation-name: base; animation-delay: .5s; }
 
 @media (max-width: 26rem) { .list .end:has(button) { flex-direction: column; align-items: flex-end; gap: .25rem; } }
 @media (min-width: 40rem) { dialog { width: 27rem; margin: auto; border-radius: 28px; } }
@@ -147,4 +157,11 @@ main.fade { animation: appear .2s; } main.next { animation: from-right .25s ease
 @media (min-width: 76rem) { .legend { grid-template-columns: repeat(4, 1fr); } }
 @media (max-width: 26rem) { h1 { font-size: 1.1875rem; } .month { gap: .25rem; } .month .round { width: 44px; } .pick { gap: .25rem; } .payday .row { flex-wrap: wrap; } .payday .what { flex-basis: 100%; } .payday .row .main { flex: 1; } .hero { padding: 1.25rem; } }
 @media (max-width: 59.99rem) and (max-height: 30rem) { nav { padding: 0 .25rem env(safe-area-inset-bottom); } nav button { flex-direction: row; min-height: 44px; } nav button .icon { width: 36px; height: 26px; } #app { padding-bottom: 5rem; } }
-.calm *, .calm ::backdrop { transition: none !important; animation: none !important; }
+/* A tap on the logo always plays it. */
+.calm :not(.tapped, .tapped *), .calm ::backdrop { transition: none !important; animation: none !important; }
+@media (max-width: 26rem) { .people .list .end:has(button) { flex: 1 0 100%; flex-direction: row; justify-content: flex-end; } }
+@keyframes tile { from { transform: scale(0); } }
+@keyframes land { 30% { transform: scale(1.1, .9); } 60% { transform: scale(.95, 1.06); } }
+@keyframes stem { 0% { transform: translate(-30px, 34px) rotate(-70deg) scale(0); } 22%, 36% { transform: translate(-30px, 34px) rotate(-70deg); animation-timing-function: ease-out; } 60% { transform: translate(-16px, -34px) rotate(-25deg); animation-timing-function: ease-in; } 82% { transform: translate(3px, 3px) rotate(5deg); } }
+@keyframes top { 0% { transform: translate(38px, -26px) rotate(95deg) scale(0); } 22%, 36% { transform: translate(38px, -26px) rotate(95deg); animation-timing-function: ease-out; } 60% { transform: translate(18px, -44px) rotate(35deg); animation-timing-function: ease-in; } 82% { transform: translate(-3px, 3px) rotate(-6deg); } }
+@keyframes base { 0% { transform: translate(34px, 30px) rotate(-120deg) scale(0); } 22%, 36% { transform: translate(34px, 30px) rotate(-120deg); animation-timing-function: ease-out; } 60% { transform: translate(24px, -26px) rotate(-45deg); animation-timing-function: ease-in; } 82% { transform: translate(-3px, 2px) rotate(6deg); } }

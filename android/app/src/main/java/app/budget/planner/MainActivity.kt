@@ -12,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,7 +24,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -43,8 +48,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import java.io.IOException
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.roundToLong
+import kotlin.math.sin
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -68,6 +75,47 @@ private fun Root() {
     if (state.token == null || status.loggedOut) Login(state, status) { greet = true } else Planner(state, status, greet) { greet = false }
 }
 
+/** One piece of the logo: its shape on a 54 by 54 grid, its middle, and where it waits before jumping in. */
+private class Piece(val color: Color, val path: String, val middle: Offset, val from: Offset, val turn: Float, val delay: Float)
+private val LOGO = listOf(
+    Piece(Color.White, "M5 0h4a5 5 0 0 1 5 5v44a5 5 0 0 1-5 5h-4a5 5 0 0 1-5-5v-44a5 5 0 0 1 5-5z", Offset(7f, 27f), Offset(-30f, 34f), -70f, 300f),
+    Piece(Color(0xFFF6C044), "M22 0h9.5a12.5 12.5 0 0 1 0 25h-9.5a4 4 0 0 1-4-4v-17a4 4 0 0 1 4-4z", Offset(31f, 12.5f), Offset(38f, -26f), 95f, 400f),
+    Piece(Color(0xFF3FCF8E), "M22 29h19.5a12.5 12.5 0 0 1 0 25h-19.5a4 4 0 0 1-4-4v-17a4 4 0 0 1 4-4z", Offset(36f, 41.5f), Offset(34f, 30f), -120f, 500f))
+
+/** The pieces wait apart, then jump together. Tap to see it again; the phone's own "remove animations" setting skips it. */
+@Composable
+private fun Logo(modifier: Modifier) {
+    var plays by remember { mutableIntStateOf(0) }
+    val time = remember { Animatable(0f) }
+    val shapes = remember { LOGO.map { PathParser().parsePathString(it.path).toPath() } }
+    val brand = colorResource(R.color.brand)
+    LaunchedEffect(plays) { time.snapTo(0f); time.animateTo(1800f, tween(1800, easing = LinearEasing)) }
+    Canvas(modifier.size(88.dp).clickable(remember { MutableInteractionSource() }, null, onClickLabel = "Play the logo animation") { plays++ }) {
+        val ms = time.value
+        val unit = size.width / 108f
+        val landed = ((ms - 1400f) / 400f).coerceIn(0f, 1f)
+        val squash = sin(landed * 2f * PI.toFloat()) * .08f * (1f - landed)
+        withTransform({ scale(1f + squash, 1f - squash) }) {
+            val grown = EaseOutBack.transform((ms / 450f).coerceIn(0f, 1f))
+            withTransform({ scale(grown, grown) }) { drawRoundRect(brand, cornerRadius = CornerRadius(25f * unit)) }
+            LOGO.forEachIndexed { i, piece ->
+                val at = ((ms - piece.delay) / 1000f).coerceIn(0f, 1f)
+                val shown = (at / .25f).coerceIn(0f, 1f)
+                val jump = ((at - .35f) / .65f).coerceIn(0f, 1f)
+                val left = 1f - EaseOutBack.transform(jump)
+                withTransform({
+                    scale(unit, unit, Offset.Zero)
+                    translate(24.3f, 24.3f)
+                    scale(1.1f, 1.1f, Offset.Zero)
+                    translate(piece.from.x * left, piece.from.y * left - 30f * sin(jump * PI.toFloat()))
+                    rotate(piece.turn * left, piece.middle)
+                    scale(shown, shown, piece.middle)
+                }) { drawPath(shapes[i], piece.color) }
+            }
+        }
+    }
+}
+
 @Composable
 private fun Login(state: State, status: SyncStatus, loggingIn: () -> Unit) {
     var site by rememberSaveable { mutableStateOf(state.site.ifEmpty { BuildConfig.SITE_URL }) }
@@ -78,9 +126,9 @@ private fun Login(state: State, status: SyncStatus, loggingIn: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(16.dp, Alignment.CenterVertically)) {
-        Image(painterResource(R.drawable.logo), null, Modifier.size(72.dp).background(colorResource(R.color.brand), RoundedCornerShape(18.dp)))
-        Text("Budget planner", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Text(if (status.loggedOut) status.text else "Log in with your username and password from the website. New here? Open your invite link in a browser first.", color = LocalPalette.current.muted)
+        Logo(Modifier.align(Alignment.CenterHorizontally))
+        Text("Budget planner", Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        Text(if (status.loggedOut) status.text else "Log in with your username and password from the website. New here? Open the website in a browser and ask for an account first.", Modifier.fillMaxWidth(), color = LocalPalette.current.muted, textAlign = TextAlign.Center)
         OutlinedTextField(site, { site = it }, Modifier.fillMaxWidth().testTag("site"), label = { Text("Website address") }, singleLine = true, shape = RoundedCornerShape(12.dp),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
         OutlinedTextField(name, { name = it.take(30) }, Modifier.fillMaxWidth().testTag("name"), label = { Text("Username") }, singleLine = true, shape = RoundedCornerShape(12.dp),
@@ -650,7 +698,7 @@ private fun LazyListScope.settings(records: List<Record>, pending: Int, user: Us
             OutlinedButton(actions.backup, Modifier.fillMaxWidth()) { Text("Save a backup") }
             OutlinedButton(actions.restore, Modifier.fillMaxWidth()) { Text("Restore a backup") }
             if (user != null) Text("Logged in as ${user.name}", fontWeight = FontWeight.Bold)
-            Empty(if (user?.owner == true) "To change your password or invite people, open Settings on the website." else "To change your username or password, open Settings on the website.")
+            Empty(if (user?.owner == true) "To change your password or manage people, open the website." else "To change your username or password, open Settings on the website.")
             OutlinedButton({ if (pending > 0) leaving = true else logout() }) { Text("Log out") }
         }
         if (choosing) AlertDialog({ choosing = false }, confirmButton = { TextButton({ choosing = false }) { Text("Cancel") } }, title = { Text("Currency") }, text = {

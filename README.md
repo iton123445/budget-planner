@@ -9,7 +9,7 @@ A private planner for one person: income, salary days, bills with reminders, spe
 In `web/`: `npm ci`, `npx wrangler login`, `npx wrangler d1 create budget-planner` (put its id in `wrangler.jsonc`),
 `npx wrangler d1 execute budget-planner --remote --file schema.sql`, `npx wrangler deploy`, `npx wrangler secret put SETUP_CODE`.
 
-The first account is the owner's. In Settings, the owner can invite people, make reset links and remove accounts; everyone's entries are separate. Set up before accounts existed? Run `schema.sql`, then `upgrade-to-accounts.sql`.
+The first account is the owner's. Anyone can ask for an account at `/#join`, but it stays locked until the owner approves it under People, where they can also pause or remove accounts and make password reset links. Everyone's entries are separate. Set up before approval existed? Run `upgrade-to-approval.sql` once. Set up before accounts existed? Run `schema.sql`, then `upgrade-to-accounts.sql`.
 
 Keep the setup code: it also resets a forgotten password. Lost it? Run `npx wrangler secret put SETUP_CODE` again.
 

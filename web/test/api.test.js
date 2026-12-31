@@ -10,7 +10,7 @@ before(async () => {
   proxy = await getPlatformProxy({ persist: false });
   env = { DB: proxy.env.DB, SETUP_CODE: 'test-setup-code' };
   const sql = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8');
-  await env.DB.batch(sql.split(';').filter(s => s.trim()).map(s => env.DB.prepare(s)));
+  await env.DB.batch(sql.replace(/--.*$/gm, '').split(';').filter(s => s.trim()).map(s => env.DB.prepare(s)));
 });
 after(() => proxy.dispose());
 
@@ -107,57 +107,78 @@ test('a forgotten password is reset with the setup code, entries stay', async ()
 
 const FAM = '1'.repeat(64), FAM_SALT = '2'.repeat(32);
 let family;
-test('an invite makes one separate account, once', async () => {
+const JOIN = { name: 'Ana', about: 'Ana from work', key: FAM, salt: FAM_SALT, currency: 'PHP' };
+const people = async () => (await call('/api/people', {}, { auth: token })).body.people;
+test('anyone can ask for an account, but it stays locked until approved', async () => {
   const ip = '5.5.5.5';
-  const { code } = (await call('/api/invite', {}, { auth: token })).body;
-  assert.match(code, /^([2-9A-Z]{4}-){3}[2-9A-Z]{4}$/);
-  assert.equal((await call('/api/join', { code: 'AAAA-AAAA-AAAA-AAAA', name: 'ana', key: FAM, salt: FAM_SALT }, { ip })).status, 401);
-  assert.equal((await call('/api/join', { code, name: 'x', key: FAM, salt: FAM_SALT }, { ip })).status, 400);
-  assert.equal((await call('/api/join', { code, name: 'OWNER', key: FAM, salt: FAM_SALT }, { ip })).status, 409);
-  const both = await Promise.all(['Ana', 'ben'].map(name => call('/api/join', { code: code.toLowerCase(), name, key: FAM, salt: FAM_SALT }, { ip })));
-  assert.equal(both.filter(r => r.status === 200).length, 1);
-  family = both.find(r => r.status === 200).body;
+  for (const bad of [{ name: 'x' }, { about: ' ' }, { currency: 'pesos' }, { key: 'short' }]) assert.equal((await call('/api/join', { ...JOIN, ...bad }, { ip })).status, 400);
+  assert.equal((await call('/api/join', { ...JOIN, name: 'OWNER' }, { ip })).status, 409);
+  assert.deepEqual((await call('/api/join', JOIN, { ip })).body, { waiting: true });
+  assert.equal((await call('/api/join', JOIN, { ip })).status, 409);
+  assert.equal((await call('/api/login', { name: 'ana', key: '9'.repeat(64) }, { ip })).status, 401);
+  const locked = await call('/api/login', { name: 'ana', key: FAM }, { ip });
+  assert.equal(locked.status, 403);
+  assert.equal(locked.body.token, undefined);
+  assert.equal((await call('/api/sync', { since: 0, changes: [] }, { auth: token })).body.waiting, 1);
+  const ana = (await people()).find(p => p.name === 'ana');
+  assert.deepEqual([ana.status, ana.about, ana.owner, ana.lastLogin], ['waiting', 'Ana from work', false, null]);
+  assert.equal((await call('/api/reset-link', { id: ana.id }, { auth: token })).status, 409);
+  assert.equal((await call('/api/access', { id: ana.id, status: 'owner' }, { auth: token })).status, 400);
+  assert.equal((await call('/api/access', { id: ana.id, status: 'active' }, { auth: token })).status, 200);
+  family = (await call('/api/login', { name: 'ana', key: FAM }, { ip })).body;
   assert.equal(family.user.owner, false);
-  assert.equal((await call('/api/login', { name: family.user.name, key: FAM }, { ip })).status, 200);
   assert.equal((await call('/api/login', { key: FAM }, { ip })).status, 401);
+  const first = (await call('/api/sync', { since: 0, changes: [] }, { auth: family.token })).body;
+  assert.equal('waiting' in first, false);
+  assert.deepEqual(first.changes.map(c => [c.id, c.data.currency]), [['settings', 'PHP']]);
 });
 
 test('accounts never see or change each other’s entries', async () => {
   const at = Date.now() - 5000;
-  assert.deepEqual((await call('/api/sync', { since: 0, changes: [] }, { auth: family.token })).body.changes, []);
   await call('/api/sync', { since: 0, changes: [expense('shared-id', at, 111)] }, { auth: token });
   const theirs = await call('/api/sync', { since: 0, changes: [expense('shared-id', at + 1000, 222), expense('e1', Date.now(), 1)] }, { auth: family.token });
-  assert.deepEqual(theirs.body.changes.map(c => [c.id, c.data.cents]).sort(), [['e1', 1], ['shared-id', 222]]);
+  assert.deepEqual(theirs.body.changes.filter(c => c.type === 'expense').map(c => [c.id, c.data.cents]).sort(), [['e1', 1], ['shared-id', 222]]);
   const mine = (await call('/api/sync', { since: 0, changes: [] }, { auth: token })).body.changes;
   assert.equal(mine.find(c => c.id === 'shared-id').data.cents, 111);
   assert.equal(mine.find(c => c.id === 'e1').deleted, true);
 });
 
 test('only the owner manages people, and sees no entries', async () => {
-  for (const path of ['people', 'invite', 'uninvite', 'remove']) {
-    assert.equal((await call('/api/' + path, { id: 'owner' }, { auth: family.token })).status, 403, path);
+  for (const path of ['people', 'access', 'reset-link', 'remove', 'decline-all']) {
+    assert.equal((await call('/api/' + path, { id: 'owner', status: 'paused' }, { auth: family.token })).status, 403, path);
     assert.equal((await call('/api/' + path, {})).status, 401, path);
   }
-  const list = (await call('/api/people', {}, { auth: token })).body;
-  assert.deepEqual(list.people.map(p => Object.keys(p).sort().join()), Array(2).fill('id,name,owner,since'));
-  assert.equal((await call('/api/remove', { id: 'owner' }, { auth: token })).status, 404);
-  assert.equal((await call('/api/invite', { id: 'owner' }, { auth: token })).status, 404);
-  const { code } = (await call('/api/invite', {}, { auth: token })).body;
-  assert.equal((await call('/api/people', {}, { auth: token })).body.invites, 1);
-  await call('/api/uninvite', {}, { auth: token });
-  assert.equal((await call('/api/join', { code, name: 'carl', key: FAM, salt: FAM_SALT }, { ip: '4.4.4.4' })).status, 401);
+  assert.deepEqual((await people()).map(p => Object.keys(p).sort().join()), Array(2).fill('about,id,lastLogin,name,owner,since,status'));
+  for (const path of ['access', 'reset-link', 'remove']) assert.equal((await call('/api/' + path, { id: 'owner', status: 'paused' }, { auth: token })).status, 404, path);
 });
 
-test('old invites stop working', async () => {
-  const { code } = (await call('/api/invite', {}, { auth: token })).body;
-  await env.DB.prepare('UPDATE invites SET expires_at = 1').run();
-  assert.equal((await call('/api/join', { code, name: 'carl', key: FAM, salt: FAM_SALT }, { ip: '4.4.4.4' })).status, 401);
+test('pausing locks someone out at once and keeps their entries', async () => {
+  const ip = '5.5.5.6', { id } = family.user;
+  const count = (await call('/api/sync', { since: 0, changes: [] }, { auth: family.token })).body.changes.length;
+  const { code } = (await call('/api/reset-link', { id }, { auth: token })).body;
+  await call('/api/access', { id, status: 'paused' }, { auth: token });
+  assert.equal((await call('/api/sync', { since: 0, changes: [] }, { auth: family.token })).status, 401);
+  assert.equal((await call('/api/login', { name: 'ana', key: FAM }, { ip })).status, 403);
+  assert.equal((await call('/api/reset', { code, key: FAM, salt: FAM_SALT }, { ip })).status, 401);
+  await call('/api/access', { id, status: 'active' }, { auth: token });
+  family = (await call('/api/login', { name: 'ana', key: FAM }, { ip })).body;
+  assert.equal((await call('/api/sync', { since: 0, changes: [] }, { auth: family.token })).body.changes.length, count);
+});
+
+test('requests are limited, and can be declined together', async () => {
+  const codes = [];
+  for (let i = 0; i < 11; i++) codes.push((await call('/api/join', { ...JOIN, name: 'spam' + i }, { ip: '4.4.4.4' })).status);
+  assert.deepEqual(codes, [...Array(10).fill(200), 429]);
+  await env.DB.prepare("INSERT INTO users (id, name, salt, key_hash, created_at, status) SELECT 'w' || value, 'w' || value, '', '', 0, 'waiting' FROM json_each(?)").bind(JSON.stringify(Array.from({ length: 40 }, (_, i) => i))).run();
+  assert.equal((await call('/api/join', { ...JOIN, name: 'late' }, { ip: '4.4.4.5' })).status, 429);
+  await call('/api/decline-all', {}, { auth: token });
+  assert.deepEqual((await people()).map(p => p.status), ['active', 'active']);
+  assert.equal((await env.DB.prepare('SELECT count(*) AS n FROM entries WHERE user_id NOT IN (SELECT id FROM users)').first()).n, 0);
 });
 
 test('a reset code changes only that person’s password', async () => {
   const ip = '3.3.3.3', NEXT = '3'.repeat(64);
-  const { code } = (await call('/api/invite', { id: family.user.id }, { auth: token })).body;
-  assert.equal((await call('/api/join', { code, name: 'dan', key: FAM, salt: FAM_SALT }, { ip })).status, 401);
+  const { code } = (await call('/api/reset-link', { id: family.user.id }, { auth: token })).body;
   const old = family.token, res = await call('/api/reset', { code, key: NEXT, salt: FAM_SALT }, { ip });
   assert.equal(res.body.user.id, family.user.id);
   family = res.body;
@@ -193,7 +214,7 @@ test('password guessing is slowed down', async () => {
 
 test('a planner from before accounts keeps its login and entries', async () => {
   const old = await getPlatformProxy({ persist: false }), db = old.env.DB;
-  const run = sql => db.batch(sql.replace(/^--.*$/gm, '').split(';').filter(s => s.trim()).map(s => db.prepare(s)));
+  const run = sql => db.batch(sql.replace(/--.*$/gm, '').split(';').filter(s => s.trim()).map(s => db.prepare(s)));
   const saved = env;
   try {
     await run(`DROP TABLE IF EXISTS users; DROP TABLE IF EXISTS entries; DROP TABLE IF EXISTS logins; DROP TABLE IF EXISTS invites; DROP TABLE IF EXISTS attempts;
@@ -210,5 +231,19 @@ test('a planner from before accounts keeps its login and entries', async () => {
     assert.deepEqual([res.cursor, res.changes.map(c => c.id), res.user], [8, ['r1', 'r2'], { id: 'owner', name: 'owner', owner: true }]);
     assert.equal((await call('/api/login', { name: 'owner', key: KEY })).status, 200);
     assert.equal((await call('/api/login', { key: KEY })).status, 200);
+  } finally { env = saved; await old.dispose(); }
+});
+
+test('accounts from before sign-up requests stay active', async () => {
+  const old = await getPlatformProxy({ persist: false }), db = old.env.DB, saved = env;
+  const run = sql => db.batch(sql.replace(/--.*$/gm, '').split(';').filter(s => s.trim()).map(s => db.prepare(s)));
+  try {
+    await run('DROP TABLE IF EXISTS users; CREATE TABLE users (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, salt TEXT NOT NULL, key_hash TEXT NOT NULL, seq INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL)');
+    await run(readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'));
+    const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(KEY)))].map(b => b.toString(16).padStart(2, '0')).join('');
+    await db.prepare("INSERT INTO users VALUES ('owner', 'owner', ?, ?, 9, 1)").bind(SALT, sha).run();
+    await run(readFileSync(new URL('../upgrade-to-approval.sql', import.meta.url), 'utf8'));
+    env = { DB: db, SETUP_CODE: 'test-setup-code' };
+    assert.equal((await call('/api/login', { name: 'owner', key: KEY })).status, 200);
   } finally { env = saved; await old.dispose(); }
 });

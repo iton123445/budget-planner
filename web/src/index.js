@@ -1,7 +1,7 @@
 const TYPES = new Set(['income', 'bill', 'payment', 'expense', 'saving', 'settings', 'rollover', 'payday']);
 const SESSION_MS = 180 * 86400000, WINDOW_MS = 15 * 60000, MAX_TRIES = 10;
-const INVITE_MS = 7 * 86400000, RESET_MS = 86400000;
-// The person who set the planner up. Only they can invite, reset and remove people.
+const RESET_MS = 86400000, MAX_WAITING = 50;
+// The person who set the planner up. Only they can approve, pause, reset and remove people.
 const OWNER = 'owner';
 
 const json = (body, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
@@ -17,7 +17,7 @@ const cleanName = v => typeof v === 'string' && /^[a-z0-9][a-z0-9._-]{2,29}$/.te
 const BAD_NAME = 'Use 3 to 30 letters or numbers for the username. Dots, dashes and underscores are fine too.';
 const publicUser = u => ({ id: u.id, name: u.name, owner: u.id === OWNER });
 
-// Invite and reset codes: 16 letters and digits, without look-alikes. Only their hash is stored.
+// Reset codes: 16 letters and digits, without look-alikes. Only their hash is stored.
 const ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const newCode = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => ALPHABET[b % 32]).join('').replace(/(.{4})(?=.)/g, '$1-');
 const codeHash = code => sha256(String(code).toUpperCase().replace(/[^0-9A-Z]/g, ''));
@@ -49,7 +49,7 @@ async function sync(env, body, user) {
   const rows = changes.map(r => ({ id: r.id, type: r.type, at: Math.min(r.updatedAt, now), deleted: r.deleted ? 1 : 0, data: JSON.stringify(r.data) }));
   const read = [
     env.DB.prepare('SELECT * FROM entries WHERE user_id = ? AND seq > ? ORDER BY seq').bind(user.id, since),
-    env.DB.prepare('SELECT seq FROM users WHERE id = ?').bind(user.id)
+    env.DB.prepare("SELECT seq, (SELECT count(*) FROM users WHERE status = 'waiting') AS waiting FROM users WHERE id = ?").bind(user.id)
   ];
   // One statement for all rows: the free plan limits statements per request.
   const write = rows.length ? [
@@ -65,6 +65,7 @@ async function sync(env, body, user) {
   if (!results[1].results.length) return fail(401, 'Please log in again.');
   return json({
     user: publicUser(user),
+    ...(user.id === OWNER ? { waiting: results[1].results[0].waiting } : {}),
     cursor: results[1].results[0].seq,
     changes: results[0].results.map(r => ({ id: r.id, type: r.type, updatedAt: r.updated_at, deleted: !!r.deleted, data: JSON.parse(r.data) }))
   });
@@ -74,33 +75,38 @@ async function sync(env, body, user) {
 async function manage(env, path, body) {
   const now = Date.now();
   if (path === '/api/people') {
-    const [people, open] = await env.DB.batch([
-      env.DB.prepare('SELECT id, name, created_at FROM users ORDER BY created_at'),
-      env.DB.prepare('SELECT count(*) AS n FROM invites WHERE user_id IS NULL AND expires_at > ?').bind(now)
-    ]);
-    return json({ people: people.results.map(u => ({ ...publicUser(u), since: u.created_at })), invites: open.results[0].n });
+    const { results } = await env.DB.prepare(`SELECT id, name, about, status, created_at,
+      (SELECT max(expires_at) FROM logins WHERE user_id = users.id) AS until FROM users ORDER BY created_at`).all();
+    return json({ people: results.map(u => ({ ...publicUser(u), about: u.about, status: u.status, since: u.created_at, lastLogin: u.until && u.until - SESSION_MS })) });
   }
-  if (path === '/api/uninvite') {
-    await env.DB.prepare('DELETE FROM invites WHERE user_id IS NULL').run();
+  if (path === '/api/decline-all') {
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM entries WHERE user_id IN (SELECT id FROM users WHERE status = 'waiting')"),
+      env.DB.prepare("DELETE FROM users WHERE status = 'waiting'")
+    ]);
     return json({ ok: true });
   }
-  const person = body.id === undefined ? null : await env.DB.prepare('SELECT id, name FROM users WHERE id = ?').bind(String(body.id)).first();
-  if (path === '/api/invite') {
-    // With an id this is a password reset for that person, otherwise an invite for someone new.
-    if (body.id !== undefined && (!person || person.id === OWNER)) return fail(404, 'That person was not found.');
-    const code = newCode(), expires = now + (person ? RESET_MS : INVITE_MS);
+  const person = await env.DB.prepare('SELECT id, name, status FROM users WHERE id = ?').bind(String(body.id)).first();
+  if (!person || person.id === OWNER) return fail(404, 'That person was not found.');
+  const forget = ['DELETE FROM logins WHERE user_id = ?', 'DELETE FROM invites WHERE user_id = ?'].map(sql => env.DB.prepare(sql).bind(person.id));
+  if (path === '/api/reset-link') {
+    if (person.status !== 'active') return fail(409, 'Approve this person first.');
+    const code = newCode(), expires = now + RESET_MS;
     await env.DB.batch([
-      env.DB.prepare('DELETE FROM invites WHERE expires_at <= ? OR user_id = ?').bind(now, person?.id ?? ''),
-      env.DB.prepare('INSERT INTO invites VALUES (?, ?, ?)').bind(await codeHash(code), person?.id ?? null, expires)
+      env.DB.prepare('DELETE FROM invites WHERE expires_at <= ? OR user_id = ?').bind(now, person.id),
+      env.DB.prepare('INSERT INTO invites VALUES (?, ?, ?)').bind(await codeHash(code), person.id, expires)
     ]);
     return json({ code, expires });
   }
-  if (!person || person.id === OWNER) return fail(404, 'That person was not found.');
-  await env.DB.batch(['DELETE FROM entries WHERE user_id = ?', 'DELETE FROM logins WHERE user_id = ?', 'DELETE FROM invites WHERE user_id = ?', 'DELETE FROM users WHERE id = ?']
-    .map(sql => env.DB.prepare(sql).bind(person.id)));
+  if (path === '/api/access') {
+    if (body.status !== 'active' && body.status !== 'paused') return fail(400, BAD);
+    await env.DB.batch([env.DB.prepare('UPDATE users SET status = ? WHERE id = ?').bind(body.status, person.id), ...(body.status === 'paused' ? forget : [])]);
+    return json({ ok: true });
+  }
+  await env.DB.batch([env.DB.prepare('DELETE FROM entries WHERE user_id = ?').bind(person.id), ...forget, env.DB.prepare('DELETE FROM users WHERE id = ?').bind(person.id)]);
   return json({ ok: true });
 }
-const OWNER_ONLY = ['/api/people', '/api/invite', '/api/uninvite', '/api/remove'];
+const OWNER_ONLY = ['/api/people', '/api/access', '/api/reset-link', '/api/remove', '/api/decline-all'];
 
 async function api(request, env) {
   const path = new URL(request.url).pathname;
@@ -123,7 +129,7 @@ async function api(request, env) {
   let user = null, session = '';
   if (['/api/sync', '/api/logout', '/api/password', '/api/rename', ...OWNER_ONLY].includes(path)) {
     session = await sessionHash(request);
-    user = await env.DB.prepare('SELECT u.* FROM logins l JOIN users u ON u.id = l.user_id WHERE l.token_hash = ? AND l.expires_at > ?').bind(session, Date.now()).first();
+    user = await env.DB.prepare('SELECT u.* FROM logins l JOIN users u ON u.id = l.user_id WHERE l.token_hash = ? AND l.expires_at > ? AND u.status = \'active\'').bind(session, Date.now()).first();
     if (!user) return fail(401, 'Please log in again.');
     if (path === '/api/sync') return sync(env, body, user);
     if (path === '/api/logout') {
@@ -164,20 +170,24 @@ async function api(request, env) {
       if (!await isSetupCode()) return refuse('That setup code is not right.');
       const name = cleanName(body.name ?? 'owner');
       if (!name) return fail(400, BAD_NAME);
-      const claimed = await env.DB.prepare('INSERT OR IGNORE INTO users VALUES (?, ?, ?, ?, 0, ?)').bind(OWNER, name, body.salt, await sha256(body.key), now).run();
+      const claimed = await env.DB.prepare('INSERT OR IGNORE INTO users (id, name, salt, key_hash, created_at) VALUES (?, ?, ?, ?, ?)').bind(OWNER, name, body.salt, await sha256(body.key), now).run();
       return claimed.meta.changes ? newSession(env, { id: OWNER, name }) : fail(409, 'This planner is already set up. Log in instead.');
     }
     if (path === '/api/join') {
-      const hash = await codeHash(body.code);
-      if (!await env.DB.prepare('SELECT 1 FROM invites WHERE code_hash = ? AND user_id IS NULL AND expires_at > ?').bind(hash, now).first()) return refuse('That invite is not right, was already used, or is too old. Ask for a new one.');
-      const name = cleanName(body.name), id = crypto.randomUUID();
+      // Anyone may ask. The account stays locked until the owner approves it.
+      const name = cleanName(body.name), about = typeof body.about === 'string' ? body.about.trim().slice(0, 60) : '', id = crypto.randomUUID();
       if (!name) return fail(400, BAD_NAME);
-      // Both run together, so one invite can never make two accounts.
+      if (!about) return fail(400, 'Add your name, so the owner knows who you are.');
+      if (!/^[A-Z]{3}$/.test(body.currency)) return fail(400, BAD);
+      if (!await userBy('id', OWNER)) return fail(409, 'This planner isn’t set up yet.');
+      if ((await env.DB.prepare("SELECT count(*) AS n FROM users WHERE status = 'waiting'").first()).n >= MAX_WAITING) return fail(429, 'Too many people are waiting for approval. Try again later.');
+      const settings = JSON.stringify({ currency: body.currency, savingsPlan: 0, goalName: '', goalCents: 0 });
       const [made] = await env.DB.batch([
-        env.DB.prepare('INSERT OR IGNORE INTO users SELECT ?, ?, ?, ?, 0, ? FROM invites WHERE code_hash = ? AND user_id IS NULL').bind(id, name, body.salt, await sha256(body.key), now, hash),
-        env.DB.prepare('DELETE FROM invites WHERE code_hash = ? AND EXISTS (SELECT 1 FROM users WHERE id = ?)').bind(hash, id)
+        env.DB.prepare("INSERT OR IGNORE INTO users (id, name, salt, key_hash, seq, created_at, status, about) VALUES (?, ?, ?, ?, 1, ?, 'waiting', ?)").bind(id, name, body.salt, await sha256(body.key), now, about),
+        env.DB.prepare("INSERT INTO entries (user_id, id, type, updated_at, deleted, data, seq) SELECT id, 'settings', 'settings', ?, 0, ?, 1 FROM users WHERE id = ?").bind(now, settings, id),
+        env.DB.prepare('INSERT INTO attempts VALUES (?, ?)').bind(ip, now) // Requests count as tries, so one person can't flood the list.
       ]);
-      return made.meta.changes ? newSession(env, { id, name }) : fail(409, 'That username is taken. Try another.');
+      return made.meta.changes ? json({ waiting: true }) : fail(409, 'That username is taken. Try another.');
     }
     if (path === '/api/reset') {
       const id = await isSetupCode() ? OWNER : (await env.DB.prepare('DELETE FROM invites WHERE code_hash = ? AND user_id IS NOT NULL AND expires_at > ? RETURNING user_id').bind(await codeHash(body.code), now).first())?.user_id;
@@ -197,6 +207,8 @@ async function api(request, env) {
     const name = cleanName(body.name ?? '');
     const found = body.name === undefined ? await userBy('id', OWNER) : name && await userBy('name', name);
     if (!await same(await sha256(body.key), found?.key_hash) || !found) return refuse('That username or password is not right.');
+    if (found.status === 'waiting') return fail(403, 'Your account is waiting for approval. Try again after the owner approves it.');
+    if (found.status !== 'active') return fail(403, 'Your account is paused. Ask the person who runs this site.');
     return newSession(env, found);
   }
   return fail(404, 'Not found.');
