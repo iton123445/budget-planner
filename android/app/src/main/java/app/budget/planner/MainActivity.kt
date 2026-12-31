@@ -16,6 +16,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -37,6 +38,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -125,27 +127,31 @@ private fun Login(state: State, status: SyncStatus, loggingIn: () -> Unit) {
     var problem by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
+    val canSubmit = !busy && site.isNotBlank() && name.isNotBlank() && password.isNotEmpty()
+    val submit: () -> Unit = {
+        busy = true; problem = ""; loggingIn(); focus.clearFocus()
+        scope.launch {
+            try { Store.login(site, name.trim(), password) }
+            catch (e: ApiError) { problem = e.message!! }
+            catch (e: IOException) { problem = "The website could not be reached. Check the address and your connection." }
+            catch (e: IllegalArgumentException) { problem = "That website address doesn\u2019t look right." }
+            busy = false
+        }
+    }
     Column(Modifier.fillMaxSize().systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(16.dp, Alignment.CenterVertically)) {
         Logo(Modifier.align(Alignment.CenterHorizontally))
         Text("Budget planner", Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         Text(if (status.loggedOut) status.text else "Log in with your username and password from the website. New here? Open the website in a browser and ask for an account first.", Modifier.fillMaxWidth(), color = LocalPalette.current.muted, textAlign = TextAlign.Center)
         OutlinedTextField(site, { site = it }, Modifier.fillMaxWidth().testTag("site"), label = { Text("Website address") }, singleLine = true, shape = RoundedCornerShape(12.dp),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next))
         OutlinedTextField(name, { name = it.take(30) }, Modifier.fillMaxWidth().testTag("name"), label = { Text("Username") }, singleLine = true, shape = RoundedCornerShape(12.dp),
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false))
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Next))
         OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth().testTag("password"), label = { Text("Password") }, singleLine = true, shape = RoundedCornerShape(12.dp),
-            visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+            visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { if (canSubmit) submit() }))
         if (problem.isNotEmpty()) Text(problem, color = MaterialTheme.colorScheme.error)
-        Button({
-            busy = true; problem = ""; loggingIn()
-            scope.launch {
-                try { Store.login(site, name.trim(), password) }
-                catch (e: ApiError) { problem = e.message!! }
-                catch (e: IOException) { problem = "The website could not be reached. Check the address and your connection." }
-                catch (e: IllegalArgumentException) { problem = "That website address doesn\u2019t look right." }
-                busy = false
-            }
-        }, Modifier.fillMaxWidth().height(52.dp), enabled = !busy && site.isNotBlank() && name.isNotBlank() && password.isNotEmpty()) { Text(if (busy) "Logging in\u2026" else "Log in") }
+        Button(submit, Modifier.fillMaxWidth().height(52.dp), enabled = canSubmit) { Text(if (busy) "Logging in\u2026" else "Log in") }
         if (state.token != null) TextButton({ removing = true }, Modifier.fillMaxWidth()) { Text("Remove ${state.user?.name ?: "this account"} from this phone", color = MaterialTheme.colorScheme.error) }
     }
     if (removing) AlertDialog({ removing = false }, title = { Text("Remove this account from this phone?") },
