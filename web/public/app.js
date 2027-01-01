@@ -373,11 +373,11 @@ function Home(all) {
   const legend = (cls, name, v, to, note) => h(to ? 'button' : 'div', { class: 'key', onmouseenter: point(cls), onmouseleave: point(), onfocus: point(cls), onblur: point(),
     ...(to && { onclick: () => go(to, true), 'aria-label': `${name} ${money(v)}. ${note ? note + '. ' : ''}Open ${to}` }) },
   h('span', { class: 'name' }, h('span', { class: `dot ${cls}` }), name), h('span', { class: 'num' }, money(v)), note && h('small', {}, note));
-  const toSave = s.reserve ? `${money(s.reserve)} not saved yet` : s.saved > 0 ? 'Saved' : '';
+  const toSave = s.reserve ? (s.reserve === saved ? 'Not saved yet' : `${money(s.reserve)} not saved yet`) : s.saved > 0 ? 'Saved' : '';
   const big = h('p', { class: 'big num' });
   countTo(big, s.free);
   return [h('div', { class: 'col' },
-    prompt && h('section', { class: 'notice' },
+    prompt && h('section', { class: 'notice payday' },
       h('p', {}, h('strong', {}, `You have ${money(prompt.cents)} left from ${monthName(prompt.month)}.`), ' What should happen to it?'),
       h('div', { class: 'buttons' }, h('button', { class: 'main', onclick: () => choose('save') }, 'Move to savings'),
         h('button', { onclick: () => choose('carry') }, 'Carry it over'))),
@@ -400,7 +400,7 @@ function Home(all) {
         h('p', { class: 'muted' }, s.free < 0 ? 'Your bills, savings and spending add up to more than you’ve received.'
           : `Out of ${money(s.received)} received${s.carried ? ` and ${money(s.carried)} carried over` : ''}.`)),
       splitBar([['bills', 'Bills', s.bills], ['savings', 'Savings', Math.max(0, saved)], ['spent', 'Spent', s.spent], ['left', 'Free', Math.max(0, s.free)]]),
-      h('div', { class: 'legend' }, legend('bills', 'Bills', s.bills, 'Bills', s.unpaid ? `${money(s.unpaid)} unpaid` : s.bills ? 'All paid' : ''), legend('savings', 'Savings', saved, 'Savings', toSave), legend('spent', 'Spent', s.spent, 'Money'), legend('left', 'Free', Math.max(0, s.free))),
+      h('div', { class: 'legend' }, legend('bills', 'Bills', s.bills, 'Bills', s.unpaid ? (s.unpaid === s.bills ? 'Not paid yet' : `${money(s.unpaid)} unpaid`) : s.bills ? 'All paid' : ''), legend('savings', 'Savings', saved, 'Savings', toSave), legend('spent', 'Spent', s.spent, 'Money'), legend('left', 'Free', Math.max(0, s.free))),
       s.expected > 0 && h('p', { class: 'muted' }, `${money(s.expected)} more is expected this month. It isn’t counted yet.`)),
     line && h('p', { class: 'cheer' }, icon('party-popper'), h('span', {}, line)),
     quick),

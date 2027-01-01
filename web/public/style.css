@@ -13,6 +13,7 @@
 /* On the deep green card, everything inside uses these instead. */
 .hero.fine { --panel: #2a6350; --ink: #fff; --muted: #cfe5da; --accent: #8df0bd; --good: #8df0bd; --track: #2e5f4c; --bills: #ff8468; --free: #3fcf8e; --savings: #f6c044; --spent: #9db9ff; }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html { overflow-x: clip; }
 body { margin: 0; background: var(--bg); color: var(--ink); -webkit-font-smoothing: antialiased; }
 h1, h2, p { margin: 0; }

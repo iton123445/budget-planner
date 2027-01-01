@@ -608,8 +608,8 @@ private fun LazyListScope.home(records: List<Record>, month: String, money: Mone
             SplitBar(listOf(bar.bills to s.bills, bar.savings to saved, bar.spent to s.spent, bar.free to s.free))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.height(IntrinsicSize.Max), Arrangement.spacedBy(8.dp)) {
-                    Key(bar.bills, "Bills", money(s.bills), if (s.unpaid > 0) "${money(s.unpaid)} unpaid" else if (s.bills > 0) "All paid" else "") { actions.go("Bills") }
-                    Key(bar.savings, "Savings", money(saved), if (s.reserve > 0) "${money(s.reserve)} not saved yet" else if (s.saved > 0) "Saved" else "") { actions.go("Savings") }
+                    Key(bar.bills, "Bills", money(s.bills), if (s.unpaid > 0) (if (s.unpaid == s.bills) "Not paid yet" else "${money(s.unpaid)} unpaid") else if (s.bills > 0) "All paid" else "") { actions.go("Bills") }
+                    Key(bar.savings, "Savings", money(saved), if (s.reserve > 0) (if (s.reserve == saved) "Not saved yet" else "${money(s.reserve)} not saved yet") else if (s.saved > 0) "Saved" else "") { actions.go("Savings") }
                 }
                 Row(Modifier.height(IntrinsicSize.Max), Arrangement.spacedBy(8.dp)) {
                     Key(bar.spent, "Spent", money(s.spent), "") { actions.go("Money") }
