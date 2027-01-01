@@ -281,6 +281,12 @@ fun praise(r: Recap, count: Int, money: (Long) -> String): String {
     }
 }
 data class ShareWords(val label: String, val big: String, val line: String, val facts: List<String>)
+/** The big words of the share video on the way up: [part] goes from 0 to 1. */
+fun countingUp(words: ShareWords, r: Recap, part: Float, money: ((Long) -> String)?): String = when {
+    part >= 1f -> words.big
+    money != null && (r.saved > 0 || r.bills > 0) -> money(Math.round((if (r.saved > 0) r.saved else r.paid) * part.toDouble()))
+    else -> words.big.replace(Regex("^\\d+")) { Math.round(it.value.toInt() * part).toString() }
+}
 /** A recap without the parts someone chose to hide, so nothing built from it can show them. [hide] holds saved, received, paid, spent or left. */
 fun recapShown(full: Recap, hide: List<String>): Recap {
     var r = full

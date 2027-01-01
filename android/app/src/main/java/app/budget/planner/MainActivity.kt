@@ -112,14 +112,23 @@ private val LOGO = listOf(
     Piece(Color(0xFFF6C044), "M22 0h9.5a12.5 12.5 0 0 1 0 25h-9.5a4 4 0 0 1-4-4v-17a4 4 0 0 1 4-4z", Offset(31f, 12.5f), Offset(38f, -26f), 95f, 400f),
     Piece(Color(0xFF3FCF8E), "M22 29h19.5a12.5 12.5 0 0 1 0 25h-19.5a4 4 0 0 1-4-4v-17a4 4 0 0 1 4-4z", Offset(36f, 41.5f), Offset(34f, 30f), -120f, 500f))
 
-/** The finished logo, for pictures. */
-fun drawLogo(canvas: android.graphics.Canvas, x: Float, y: Float, scale: Float) {
+private val LOGO_PATHS by lazy { LOGO.map { PathParser().parsePathString(it.path).toPath().asAndroidPath() } }
+/** The logo for pictures and videos. [jump] says how far each piece is, from 0 (apart) to 1 (in place). */
+fun drawLogo(canvas: android.graphics.Canvas, x: Float, y: Float, scale: Float, jump: (Int) -> Float) {
     val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-    canvas.save()
-    canvas.translate(x, y)
-    canvas.scale(scale, scale)
-    for (piece in LOGO) canvas.drawPath(PathParser().parsePathString(piece.path).toPath().asAndroidPath(), paint.apply { color = piece.color.toArgb() })
-    canvas.restore()
+    LOGO.forEachIndexed { i, piece ->
+        val done = jump(i)
+        val left = (1 - done) * (1 - done) * (1 - done)
+        canvas.save()
+        canvas.translate(x, y)
+        canvas.scale(scale, scale)
+        canvas.translate(piece.from.x * left, piece.from.y * left)
+        canvas.rotate(piece.turn * left, piece.middle.x, piece.middle.y)
+        paint.color = piece.color.toArgb()
+        paint.alpha = (255 * (done * 3).coerceAtMost(1f)).toInt()
+        canvas.drawPath(LOGO_PATHS[i], paint)
+        canvas.restore()
+    }
 }
 
 /** The pieces wait apart, then jump together. It repeats every 8 seconds unless [still], and on a tap; the phone's own "remove animations" setting skips it. */

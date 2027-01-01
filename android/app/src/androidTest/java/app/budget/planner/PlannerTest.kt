@@ -295,10 +295,23 @@ class PlannerTest {
         app.onNode(isToggleable()).performScrollTo().performClick()
         app.onNode(isToggleable()).assertIsOn()
         picture("recap-share-amounts")
-        // Other apps can really read the picture we hand them.
+        app.onNodeWithText("Video").performScrollTo().performClick()
+        waitFor(hasText("Making your video\u2026"))
+        Thread.sleep(2_000)
+        picture("recap-video-making")
+        app.waitUntil(90_000) { app.onAllNodesWithText("Save video").fetchSemanticsNodes().isNotEmpty() }
+        picture("recap-video")
+        // It is a real video of about 6 seconds, and other apps can read it.
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val made = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888)
-        assertEquals(4, context.contentResolver.openInputStream(shareUri(context, made))!!.use { android.graphics.BitmapFactory.decodeStream(it) }.width)
+        val film = shareFile(context, "budget-recap.mp4")
+        InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.let { film.copyTo(File(it, "recap.mp4"), true) }
+        android.media.MediaMetadataRetriever().apply { setDataSource(context, shareUri(context, film)) }.use { video ->
+            val long = video.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong()
+            assertTrue("$long ms", long in 5_500..7_500)
+            val last = video.getFrameAtTime(long * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST)!!
+            val corner = last.getPixel(last.width / 2, last.height - 20)
+            assertTrue("the card's green", android.graphics.Color.green(corner) in 40..75 && android.graphics.Color.red(corner) < 40)
+        }
         app.onNodeWithText("Back to my recap").performScrollTo().performClick()
         app.onNodeWithText("Done").performScrollTo().performClick()
         gone("Your last year")

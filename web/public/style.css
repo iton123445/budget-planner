@@ -216,8 +216,9 @@ input.switch:checked { background: var(--accent); border-color: var(--accent); }
 .rain { position: absolute; inset: 0; pointer-events: none; } .rain i { position: absolute; top: -16px; width: 9px; height: 14px; border-radius: 3px; animation: rain 2s ease-in both; }
 @keyframes rain { to { transform: translate(var(--drift), 360px) rotate(var(--turn)); opacity: .2; } }
 @keyframes grow { from { transform: scaleY(0); } }
-.share-card { display: block; width: auto; max-width: 100%; max-height: 46vh; height: auto; margin: 0 auto; border-radius: 20px; }
+.share-card { display: block; width: auto; max-width: 100%; max-height: 42vh; height: auto; margin: 0 auto; border-radius: 20px; }
 dialog:has(> .recap) { scrollbar-width: none; } dialog:has(> .recap)::-webkit-scrollbar { display: none; }
 .more-at { position: sticky; bottom: 1rem; height: 0; display: grid; grid-template-rows: 0; justify-items: center; align-items: end; z-index: 2; } .more { width: 44px; height: 44px; min-height: 0; padding: 0; border-radius: 50%; background: var(--accent); color: var(--on-accent); box-shadow: 0 4px 14px rgb(10 14 28 / .3); transition: opacity .2s, visibility .2s; } .more .icon { transform: rotate(90deg); animation: nudge 1.6s ease-in-out infinite; } .more.gone { opacity: 0; visibility: hidden; }
 @keyframes nudge { 50% { translate: 0 4px; } }
 .pick { justify-self: center; } .stat:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.segments.two { grid-template-columns: 1fr 1fr; }

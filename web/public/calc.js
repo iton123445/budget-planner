@@ -267,6 +267,8 @@ export function praise(r, count, money) {
   if (r.bills > 0) return `You paid ${r.bills} ${r.bills === 1 ? 'bill' : 'bills'}. That takes discipline. Well done!`;
   return 'You kept track of your money. That’s how it starts. Keep going!';
 }
+/** The big words of the share video on the way up: `part` goes from 0 to 1. */
+export const countingUp = (words, r, part, money) => part >= 1 ? words.big : money && (r.saved > 0 || r.bills > 0) ? money(Math.round((r.saved > 0 ? r.saved : r.paid) * part)) : words.big.replace(/^\d+/, n => Math.round(n * part));
 /** A recap without the parts someone chose to hide, so nothing built from it can show them. `hide` holds saved, received, paid, spent or left. */
 export function recapShown(r, hide) {
   const out = { ...r, left: hide.includes('left') ? null : r.received - r.paid - r.spent - r.saved };

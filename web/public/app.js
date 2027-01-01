@@ -1,7 +1,7 @@
 import * as store from './store.js';
 import { makeBackup, readBackup } from './backup.js';
 import icons from './icons.js';
-import { summary, incomeFor, dueIncome, salaryFor, upcomingBills, savingDue, arrangeBills, recap, recapReady, praise, shareWords, recapShown, billsFor, plans, cheer, usedMonths, clearing, REMIND, leftoverPrompt, parseCents, live, today, monthOf, addMonths, lastDay, daysBetween } from './calc.js';
+import { summary, incomeFor, dueIncome, salaryFor, upcomingBills, savingDue, arrangeBills, recap, recapReady, praise, shareWords, recapShown, countingUp, billsFor, plans, cheer, usedMonths, clearing, REMIND, leftoverPrompt, parseCents, live, today, monthOf, addMonths, lastDay, daysBetween } from './calc.js';
 
 const root = document.getElementById('app'), dialog = document.getElementById('dialog');
 const CATEGORY_ICONS = { Food: 'utensils', Transport: 'bus', Shopping: 'shopping-bag', Health: 'heart-pulse', Fun: 'party-popper', Family: 'users', Other: 'ellipsis' };
@@ -522,33 +522,49 @@ function recapSheet(end, first, party = false) {
     dialog.scrollTop = 0;
   };
   const shareView = (r, count) => {
-    const canvas = h('canvas', { width: 1080, height: 1350, class: 'share-card', role: 'img' }), name = `budget-recap-${end}.png`;
-    let file;
-    const paint = async shown => {
-      file = null;
-      canvas.setAttribute('aria-label', await drawShare(canvas, r, count, end, shown));
-      const blob = await new Promise(ok => canvas.toBlob(ok, 'image/png'));
-      file = blob && new File([blob], name, { type: 'image/png' });
+    const canvas = h('canvas', { width: 1080, height: 1350, class: 'share-card', role: 'img' }), type = videoType();
+    const actions = h('div', { class: 'buttons' }), said = h('p', { class: 'muted', role: 'status' });
+    let shown = false, video = false, turn = 0;
+    const ready = file => {
+      const name = video ? 'video' : 'picture', canSend = navigator.canShare?.({ files: [file] });
+      const save = () => {
+        const url = URL.createObjectURL(file);
+        h('a', { href: url, download: file.name }).click();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        dialog.close();
+        toast(`${video ? 'Video' : 'Picture'} saved. Look in your downloads.`);
+      };
+      const send = async () => { try { await navigator.share({ files: [file] }); } catch (e) { if (e.name !== 'AbortError') save(); } };
+      actions.replaceChildren(...[canSend && h('button', { class: 'main', onclick: send }, icon('share-2'), 'Share'), h('button', { class: canSend ? '' : 'main', onclick: save }, `Save ${name}`)].filter(Boolean));
     };
-    const save = () => {
-      if (!file) return toast('The picture isn’t ready yet. Try again.', null, 'bell', 'warn');
-      const url = URL.createObjectURL(file);
-      h('a', { href: url, download: name }).click();
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-      dialog.close();
-      toast('Picture saved. Look in your downloads.');
+    const make = async () => {
+      // A newer choice, or closing the recap, makes this one stop.
+      const mine = ++turn, stopped = () => mine !== turn || !canvas.isConnected || !dialog.open;
+      actions.replaceChildren(h('button', { disabled: true }, video ? 'Making your video…' : 'Making your picture…'));
+      said.textContent = video ? 'Keep this open for 6 seconds.' : '';
+      try {
+        const paint = await shareCard(canvas, r, count, end, shown);
+        if (stopped()) return;
+        canvas.setAttribute('aria-label', paint(video ? 0 : VIDEO_MS));
+        const blob = video ? await record(canvas, paint, type, stopped) : await new Promise(ok => canvas.toBlob(ok, 'image/png'));
+        if (stopped()) return;
+        if (!blob?.size) throw new Error('empty');
+        const kind = video ? type.split(';')[0] : 'image/png';
+        said.textContent = kind === 'video/webm' ? 'This browser makes WebM videos. Some apps only take MP4: use Chrome or the phone app for that.' : '';
+        ready(new File([blob], `budget-recap-${end}.${kind.split('/')[1]}`, { type: kind }));
+      } catch {
+        if (stopped()) return;
+        said.textContent = `That ${video ? 'video' : 'picture'} didn’t work. Keep this page open and try again.`;
+        actions.replaceChildren(h('button', { class: 'main', onclick: make }, 'Try again'));
+      }
     };
-    const send = async () => {
-      if (!file) return toast('The picture isn’t ready yet. Try again.', null, 'bell', 'warn');
-      try { await navigator.share({ files: [file] }); } catch (e) { if (e.name !== 'AbortError') save(); }
-    };
-    const canSend = navigator.canShare?.({ files: [new File(['x'], name, { type: 'image/png' })] });
-    box.replaceChildren(h('h2', { id: 'dialog-title' }, 'Share my recap'), canvas,
-      h('label', { class: 'check between' }, h('span', { class: 'what' }, 'Show my amounts', h('small', {}, 'Off: no money amounts on the picture.')), h('input', { type: 'checkbox', class: 'switch', role: 'switch', onchange: e => paint(e.target.checked) })),
-      h('div', { class: 'buttons' }, canSend && h('button', { class: 'main', onclick: send }, icon('share-2'), 'Share'), h('button', { class: canSend ? '' : 'main', onclick: save }, 'Save picture')),
-      h('button', { class: 'plain', onclick: () => draw(count, false) }, 'Back to my recap'));
+    const pick = (label, on) => h('label', {}, h('input', { type: 'radio', name: 'kind', checked: video === on, onchange: () => { video = on; make(); } }), label);
+    box.replaceChildren(...[h('h2', { id: 'dialog-title' }, 'Share my recap'),
+      type && h('fieldset', { class: 'segments slim two' }, h('legend', { class: 'hide' }, 'Picture or video'), pick('Picture', false), pick('Video', true)), canvas,
+      h('label', { class: 'check between' }, h('span', { class: 'what' }, 'Show my amounts', h('small', {}, 'Off: no money amounts on it.')), h('input', { type: 'checkbox', class: 'switch', role: 'switch', onchange: e => { shown = e.target.checked; make(); } })),
+      said, actions, h('button', { class: 'plain', onclick: () => { turn++; draw(count, false); } }, 'Back to my recap')].filter(Boolean));
     dialog.scrollTop = 0;
-    paint(false);
+    make();
   };
   draw(first, party);
   const more = h('button', { type: 'button', class: 'more', 'aria-label': 'Scroll down', onclick: () => dialog.scrollBy({ top: dialog.clientHeight * .7, behavior: calm() ? 'auto' : 'smooth' }) }, icon('chevron-right'));
@@ -566,38 +582,73 @@ function recapSheet(end, first, party = false) {
   dialog.showModal();
   dialog.scrollTop = 0;
 }
-/** Paints the picture people can post, and returns its words. RecapShare.kt draws the same one. */
-async function drawShare(canvas, r, count, end, shown) {
+const VIDEO_MS = 6000;
+/** The best kind of video this browser can make, or nothing. */
+const videoType = () => window.MediaRecorder && HTMLCanvasElement.prototype.captureStream && ['video/mp4;codecs=avc1.640028', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t));
+/** Plays the card once and films it. */
+function record(canvas, paint, type, stopped) {
+  return new Promise((ok, fail) => {
+    const stream = canvas.captureStream(30), film = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 8e6 }), parts = [];
+    let start, last, bad = null;
+    const end = error => { bad ??= error; if (film.state !== 'inactive') film.stop(); };
+    film.ondataavailable = e => { if (e.data.size) parts.push(e.data); };
+    film.onerror = () => end(new Error('film'));
+    film.onstop = () => { stream.getTracks().forEach(t => t.stop()); if (bad) fail(bad); else ok(new Blob(parts, { type: type.split(';')[0] })); };
+    const frame = () => {
+      const now = performance.now();
+      start ??= last ??= now;
+      // A hidden page stands still, which would leave a hole in the video.
+      if (stopped() || document.hidden || now - last > 1500) return end(new Error('stopped'));
+      last = now;
+      paint(now - start);
+      if (now - start < VIDEO_MS) requestAnimationFrame(frame); else setTimeout(end, 150);
+    };
+    document.addEventListener('visibilitychange', () => end(new Error('hidden')), { once: true });
+    film.start();
+    requestAnimationFrame(frame);
+  });
+}
+/** Gets the card people can post ready. The function it gives back paints the card as it is `ms` into the video and returns its words; at VIDEO_MS it is the finished picture. RecapShare.kt draws the same one. */
+async function shareCard(canvas, r, count, end, shown) {
   const w = shareWords(r, count, shown ? money : null), c = canvas.getContext('2d'), range = `${shortMonthYear(r.months[0].month)} to ${shortMonthYear(end)}`;
   const font = (size, weight) => `${weight} ${size}px 'Plus Jakarta Sans', sans-serif`;
-  await Promise.all([500, 700, 800].map(weight => document.fonts.load(font(40, weight), w.big + 'Abc'))).catch(() => {});
-  const text = (value, x, y, size, weight, color, width = 900) => {
-    do c.font = font(size, weight); while (c.measureText(value).width > width && (size -= 4) > 20);
+  await Promise.all([500, 700, 800].map(weight => document.fonts.load(font(40, weight), w.big + 'Abc0'))).catch(() => {});
+  const text = (value, x, y, size, weight, color, width = 900, fit = value) => {
+    do c.font = font(size, weight); while (c.measureText(fit).width > width && (size -= 4) > 20);
     c.fillStyle = color; c.fillText(value, x, y);
   };
   const block = (x, y, width, height, radius, color) => { c.fillStyle = color; c.beginPath(); c.roundRect(x, y, width, height, radius); c.fill(); };
-  c.fillStyle = '#10382b'; c.fillRect(0, 0, 1080, 1350);
-  for (let k = 0; k < 4; k++) for (let i = 0; i < 5; i++) {
-    c.save(); c.translate(670 + i * 80 + (k * 37 + i * 23) % 50, 55 + k * 85 + (i * 53 + k * 29) % 60); c.rotate(i * 1.3 + k); block(-11, -17, 22, 34, 7, ['#f6c044', '#3fcf8e', '#ff8468', '#9db9ff'][(i * 3 + k * 2 + (k >> 1)) % 4]); c.restore();
-  }
-  c.save(); c.translate(90, 90); c.scale(1.6, 1.6); LOGO.forEach(([, d], i) => { c.fillStyle = ['#ffffff', '#f6c044', '#3fcf8e'][i]; c.fill(new Path2D(d)); }); c.restore();
-  text('Budget planner', 200, 148, 40, 700, '#ffffff', 420);
-  text(`My ${spanName(count)} recap`, 90, 330, 56, 800, '#ffffff', 540);
-  text(range, 90, 388, 36, 500, '#cfe5da', 540);
-  text(w.label, 90, 530, 48, 700, '#ffffff'); text(w.big, 90, 690, 170, 800, '#8df0bd'); text(w.line, 90, 765, 44, 500, '#ffffff');
-  let y = 880;
-  if (r.best) {
-    const top = Math.max(...r.months.map(m => m.saved)), slot = 900 / count, wide = Math.min(slot - 12, 110);
-    r.months.forEach((m, i) => {
-      const tall = Math.max(0, m.saved) / top * 200, x = 90 + slot * i + (slot - wide) / 2;
-      if (tall > 0) block(x, 1060 - tall, wide, tall, [Math.min(10, tall), Math.min(10, tall), 0, 0], m.month === r.best ? '#f6c044' : '#4f8f76');
-      c.textAlign = 'center'; text(new Date(m.month + '-01T00:00').toLocaleDateString(undefined, { month: count > 6 ? 'narrow' : 'short' }), x + wide / 2, 1105, 32, 500, '#cfe5da', slot); c.textAlign = 'left';
+  const names = r.months.map(m => new Date(m.month + '-01T00:00').toLocaleDateString(undefined, { month: count > 6 ? 'narrow' : 'short' }));
+  const from = [[-30, 34, -70, 7, 27], [38, -26, 95, 31, 12.5], [34, 30, -120, 36, 41.5]];
+  return ms => {
+    const at = (start, length) => Math.min(1, Math.max(0, (ms - start) / length)), ease = p => 1 - (1 - p) ** 3, fade = (start, paint) => { c.globalAlpha = at(start, 350); paint(); c.globalAlpha = 1; };
+    c.fillStyle = '#10382b'; c.fillRect(0, 0, 1080, 1350);
+    for (let k = 0; k < 4; k++) for (let i = 0; i < 5; i++) {
+      const fall = at(2300 + (i * 5 + k * 7) % 12 * 70, 1100), left = 1 - ease(fall);
+      c.save(); c.globalAlpha = Math.min(1, fall * 4); c.translate(670 + i * 80 + (k * 37 + i * 23) % 50, 55 + k * 85 + (i * 53 + k * 29) % 60 - left * 480); c.rotate(i * 1.3 + k + left * (i % 2 ? 7 : -7)); block(-11, -17, 22, 34, 7, ['#f6c044', '#3fcf8e', '#ff8468', '#9db9ff'][(i * 3 + k * 2 + (k >> 1)) % 4]); c.restore();
+    }
+    LOGO.forEach(([, d], i) => {
+      const jump = at(200 + i * 150, 600), left = 1 - ease(jump), [dx, dy, turn, x, y] = from[i];
+      c.save(); c.globalAlpha = Math.min(1, jump * 3); c.translate(90, 90); c.scale(1.6, 1.6); c.translate(x + dx * left, y + dy * left); c.rotate(turn * left * Math.PI / 180); c.translate(-x, -y); c.fillStyle = ['#ffffff', '#f6c044', '#3fcf8e'][i]; c.fill(new Path2D(d)); c.restore();
     });
-    c.fillStyle = '#2e5f4c'; c.fillRect(90, 1060, 900, 3);
-    y = 1195;
-  }
-  w.facts.forEach((fact, i) => { block(90, y + i * 66 - 29, 30, 30, 9, '#3fcf8e'); text(fact, 142, y + i * 66, 40, 700, '#ffffff', 848); });
-  return [`My ${spanName(count)} recap, ${range}.`, `${w.label} ${w.big} ${w.line}.`, ...w.facts].join(' ');
+    fade(600, () => text('Budget planner', 200, 148, 40, 700, '#ffffff', 420));
+    fade(800, () => { text(`My ${spanName(count)} recap`, 90, 330, 56, 800, '#ffffff', 540); text(range, 90, 388, 36, 500, '#cfe5da', 540); });
+    fade(1100, () => { text(w.label, 90, 530, 48, 700, '#ffffff'); text(countingUp(w, r, ease(at(1100, 1400)), shown ? money : null), 90, 690, 170, 800, '#8df0bd', 900, w.big); });
+    fade(2200, () => text(w.line, 90, 765, 44, 500, '#ffffff'));
+    let y = 880;
+    if (r.best) {
+      const top = Math.max(...r.months.map(m => m.saved)), slot = 900 / count, wide = Math.min(slot - 12, 110);
+      r.months.forEach((m, i) => {
+        const tall = Math.max(0, m.saved) / top * 200 * ease(at(2600 + 700 * i / count, 700)), x = 90 + slot * i + (slot - wide) / 2;
+        if (tall > 0) block(x, 1060 - tall, wide, tall, [Math.min(10, tall), Math.min(10, tall), 0, 0], m.month === r.best ? '#f6c044' : '#4f8f76');
+        c.textAlign = 'center'; fade(2400, () => text(names[i], x + wide / 2, 1105, 32, 500, '#cfe5da', slot)); c.textAlign = 'left';
+      });
+      fade(2400, () => block(90, 1060, 900, 3, 0, '#2e5f4c'));
+      y = 1195;
+    }
+    w.facts.forEach((fact, i) => fade(3700 + i * 350, () => { block(90, y + i * 66 - 29, 30, 30, 9, '#3fcf8e'); text(fact, 142, y + i * 66, 40, 700, '#ffffff', 848); }));
+    return [`My ${spanName(count)} recap, ${range}.`, `${w.label} ${w.big} ${w.line}.`, ...w.facts].join(' ');
+  };
 }
 function planItem(p) {
   const bill = byId(p.billId);

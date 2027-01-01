@@ -43,6 +43,8 @@ class CalcTest {
                 assertEquals(name, r, recapShown(r, emptyList()))
                 val words = listOf(shareWords(r, want.getValue("count").jsonPrimitive.int, null), shareWords(r, want.getValue("count").jsonPrimitive.int) { "$it" })
                 assertEquals(name, want.getValue("share").jsonArray.map { w -> w.jsonObject.let { o -> ShareWords(o.text("label"), o.text("big"), o.text("line"), o.getValue("facts").jsonArray.map { it.jsonPrimitive.content }) } }, words)
+                assertEquals(name, listOf("0%", "4%", "8%"), listOf(0f, .5f, 1f).map { countingUp(words[0], r, it, null) })
+                assertEquals(name, listOf("0", "25000", "50000"), listOf(0f, .5f, 1f).map { part -> countingUp(words[1], r, part) { "$it" } })
             }
             c["ready"]?.jsonObject?.let { assertEquals(name, RecapReady(it.getValue("count").jsonPrimitive.int, it.text("end"), it.text("next")), recapReady(records, now)) }
             c["clear"]?.jsonObject?.let { want ->

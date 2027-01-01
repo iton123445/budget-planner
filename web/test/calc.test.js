@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { summary, reminders, leftoverPrompt, parseCents, paydayReminders, dueIncome, salaryFor, upcomingBills, plans, cheer, clearing, savingDue, arrangeBills, recap, recapReady, praise, shareWords, recapShown } from '../public/calc.js';
+import { summary, reminders, leftoverPrompt, parseCents, paydayReminders, dueIncome, salaryFor, upcomingBills, plans, cheer, clearing, savingDue, arrangeBills, recap, recapReady, praise, shareWords, recapShown, countingUp } from '../public/calc.js';
 
 const cases = JSON.parse(readFileSync(new URL('../../shared/cases.json', import.meta.url)));
 for (const c of cases) test(c.name, () => {
@@ -92,4 +92,12 @@ test('hidden parts of a recap are gone everywhere', () => {
     for (const secret of secrets) assert.ok(!words.includes(secret), `${part}: ${secret}`);
   }
   assert.ok(!shareWords(recapShown(r, ['received']), 3).big.includes('%'));
+});
+
+test('the share video counts up to exactly what the picture says', () => {
+  const r = { received: 1000, paid: 300, saved: 80, bills: 4, onTime: 1, finished: [], months: [{ month: '2026-12', saved: 80 }] }, up = (x, part, money) => countingUp(shareWords(x, 3, money), x, part, money);
+  assert.deepEqual([0, .5, 1].map(p => up(r, p)), ['0%', '4%', '8%']);
+  assert.deepEqual([0, .5, 1].map(p => up(r, p, String)), ['0', '40', '80']);
+  assert.deepEqual([0, .5, 1].map(p => up({ ...r, saved: 0 }, p, String)), ['0', '150', '300']);
+  assert.equal(up({ ...r, saved: 0, bills: 0 }, .5), 'tracking');
 });
