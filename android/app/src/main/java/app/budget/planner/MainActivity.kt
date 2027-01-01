@@ -167,7 +167,15 @@ private fun Login(state: State, status: SyncStatus, loggingIn: () -> Unit) {
     var lockedUntil by rememberSaveable { mutableStateOf(0L) }
     var left by remember { mutableStateOf(0L) }
     LaunchedEffect(lockedUntil) {
-        while (true) { left = (lockedUntil - System.currentTimeMillis() + 999) / 1000; if (left <= 0) break; delay(1000) }
+        if (lockedUntil <= 0) return@LaunchedEffect
+        while (true) {
+            val ms = lockedUntil - System.currentTimeMillis()
+            left = (ms + 999).coerceAtLeast(0) / 1000
+            if (left <= 0) break
+            delay((ms % 1000).let { if (it == 0L) 1000 else it })
+        }
+        if (name.trim().lowercase() == lockedName) problem = ""
+        lockedUntil = -1 // Waited long enough.
     }
     val waiting = left > 0 && name.trim().lowercase() == lockedName
     val canSubmit = !busy && !waiting && site.isNotBlank() && name.isNotBlank() && password.isNotEmpty()
@@ -197,7 +205,8 @@ private fun Login(state: State, status: SyncStatus, loggingIn: () -> Unit) {
             visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { if (canSubmit) submit() }))
         if (problem.isNotEmpty()) Text(problem, color = MaterialTheme.colorScheme.error)
-        Button(submit, Modifier.fillMaxWidth().height(52.dp), enabled = canSubmit) { Text(if (busy) "Logging in\u2026" else if (waiting) "Try again in " + (if (left >= 3600) "%d:%02d:%02d".format(java.util.Locale.ROOT, left / 3600, left / 60 % 60, left % 60) else "%d:%02d".format(java.util.Locale.ROOT, left / 60, left % 60)) else "Log in") }
+        else if (lockedUntil == -1L && !busy) Text("You can try to log in again now.", color = LocalPalette.current.good)
+        Button(submit, Modifier.fillMaxWidth().height(52.dp), enabled = canSubmit) { Text(if (busy) "Logging in\u2026" else if (waiting) "Try again in " + (if (left >= 3600) "%d:%02d:%02d".format(java.util.Locale.ROOT, left / 3600, left / 60 % 60, left % 60) else if (left < 60) "$left" else "%d:%02d".format(java.util.Locale.ROOT, left / 60, left % 60)) else "Log in") }
         if (state.token != null) TextButton({ removing = true }, Modifier.fillMaxWidth()) { Text("Remove ${state.user?.name ?: "this account"} from this phone", color = MaterialTheme.colorScheme.error) }
     }
     if (removing) AlertDialog({ removing = false }, title = { Text("Remove this account from this phone?") },

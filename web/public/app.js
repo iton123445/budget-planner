@@ -727,13 +727,14 @@ setInterval(() => {
 let askedName = '';
 // After too many wrong passwords: the username that has to wait, and until when.
 let lock = { name: '', until: 0 };
-const clock = s => `${s >= 3600 ? Math.floor(s / 3600) + ':' : ''}${String(Math.floor(s / 60) % 60).padStart(s >= 3600 ? 2 : 1, '0')}:${String(s % 60).padStart(2, '0')}`;
+const clock = s => s < 60 ? String(s) : `${s >= 3600 ? Math.floor(s / 3600) + ':' : ''}${String(Math.floor(s / 60) % 60).padStart(s >= 3600 ? 2 : 1, '0')}:${String(s % 60).padStart(2, '0')}`;
 /** Keeps the button off and counting down while the typed username is locked. */
-function countdown(button, text, typedName) {
+function countdown(button, text, typedName, error) {
   const tick = () => {
     const left = Math.ceil((lock.until - Date.now()) / 1000), on = left > 0 && typedName() === lock.name;
     button.disabled = on; button.textContent = on ? `Try again in ${clock(left)}` : text;
-    if (left > 0 && button.isConnected) setTimeout(tick, 1000);
+    if (left > 0 && button.isConnected) setTimeout(tick, (lock.until - Date.now()) % 1000 || 1000);
+    else if (left <= 0 && typedName() === lock.name) { error.className = 'good'; error.textContent = 'You can try to log in again now.'; }
   };
   tick();
 }
@@ -768,8 +769,8 @@ function loginScreen(mode) {
       ready = true; screen = 'login'; codeFromLink = ''; render();
       toast({ setup: 'Your planner is ready.', reset: `Password changed. You’re logged in as ${store.user().name}.`, login: 'Welcome back.' }[mode]);
     } catch (err) {
-      error.textContent = explain(err); button.disabled = false;
-      if (mode === 'login' && err.wait) { lock = { name: typedName(), until: Date.now() + err.wait * 1000 }; countdown(button, action, typedName); }
+      error.className = 'warn'; error.textContent = explain(err); button.disabled = false;
+      if (mode === 'login' && err.wait) { lock = { name: typedName(), until: Date.now() + err.wait * 1000 }; countdown(button, action, typedName, error); }
     }
   } },
   mode === 'join' && field('Your name, so the owner knows who you are', 'about', { required: true, maxLength: 60, autocomplete: 'name' }),
@@ -785,8 +786,8 @@ function loginScreen(mode) {
     const n = store.pendingCount();
     if (confirm(n ? `${n === 1 ? '1 entry hasn’t' : `${n} entries haven’t`} synced and will be lost. Remove everything from this device?` : 'Remove this account’s entries from this device? They stay in the account.')) store.logout().then(boot);
   } }, `Remove ${store.user()?.name ?? 'this account'} from this device`));
-  if (mode === 'login' && lock.until > Date.now()) queueMicrotask(() => countdown(button, action, typedName));
-  form.elements.name?.addEventListener('input', () => { if (mode === 'login' && lock.until > Date.now()) countdown(button, action, typedName); });
+  if (mode === 'login' && lock.until > Date.now()) queueMicrotask(() => countdown(button, action, typedName, error));
+  form.elements.name?.addEventListener('input', () => { if (mode === 'login' && lock.until > Date.now()) countdown(button, action, typedName, error); });
   return h('main', { class: 'login' }, logo(), h('h1', {}, title), intro && h('p', { class: 'muted' }, intro), form);
 }
 // Links look like /#join or /#reset=CODE. The part after # is never sent to a server.

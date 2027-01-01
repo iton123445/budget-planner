@@ -36,7 +36,18 @@ class PlannerTest {
     @Test fun test1TrackAMonth() {
         app.onAllNodesWithTag("site").assertCountEquals(0)
         app.onNodeWithTag("name").performTextInput("tester")
-        app.onNodeWithTag("password").performTextInput("local-test-only-1")
+        // The third wrong password makes them wait 30 seconds.
+        app.onNodeWithTag("password").performTextInput("wrong")
+        app.onNodeWithText("Log in").performScrollTo().performClick()
+        repeat(2) {
+            app.waitUntil(60_000) { app.onAllNodesWithText("Log in").fetchSemanticsNodes().isNotEmpty() && app.onAllNodes(hasText("is not right", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+            app.onNodeWithText("Log in").performScrollTo().performClick()
+        }
+        app.waitUntil(60_000) { app.onAllNodes(hasText("Try again in ", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        app.onNodeWithText("Try again in ", substring = true).assertIsNotEnabled()
+        picture("locked")
+        app.waitUntil(60_000) { app.onAllNodesWithText("You can try to log in again now.").fetchSemanticsNodes().isNotEmpty() }
+        app.onNodeWithTag("password").performTextReplacement("local-test-only-1")
         app.onNodeWithText("Log in").performScrollTo()
         picture("login")
         app.onNodeWithText("Log in").performClick()
