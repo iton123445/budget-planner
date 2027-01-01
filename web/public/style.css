@@ -30,7 +30,7 @@ main > *, .col > * { min-width: 0; }
 .col.tight { gap: .75rem; }
 .people .list li { flex-wrap: wrap; } .people .what { flex-basis: 12rem; } .people .end { flex-wrap: wrap; gap: .5rem; margin-left: auto; }
 .counts { display: grid; grid-template-columns: repeat(3, 1fr); gap: .75rem; }
-.count { display: grid; gap: .125rem; padding: 1rem; border-radius: 20px; background: var(--panel); font-weight: 500; } .count strong { font-size: 1.75rem; line-height: 1.1; font-weight: 750; }
+.count { display: grid; align-content: start; gap: .125rem; padding: 1rem; border-radius: 20px; background: var(--panel); font-weight: 500; } .count strong { font-size: 1.75rem; line-height: 1.1; font-weight: 750; }
 .count.ask, .notice.ask, .tile.ask { background: var(--low-bg); } .count.ask strong, .tile.ask { color: var(--low); } .count.ok { background: var(--good-bg); } .count.ok strong { color: var(--good); } .count.off { background: var(--warn-bg); } .count.off strong { color: var(--warn); }
 main.two > .notice.ask { grid-column: 1 / -1; }
 .badge { position: absolute; top: 2px; left: calc(50% + 6px); min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--warn); color: var(--bg); font-size: .75rem; line-height: 20px; font-weight: 700; }
@@ -73,7 +73,7 @@ label.check { display: flex; align-items: center; gap: .75rem; min-height: 48px;
 .split span:only-child { border-radius: 10px; }
 .bills { background: var(--bills); } .savings { background: var(--savings); } .spent { background: var(--spent); } .left { background: var(--free); } .none { background: var(--track); }
 .legend { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
-.key { display: grid; justify-content: start; justify-items: start; text-align: left; align-content: center; gap: .125rem; min-height: 60px; min-width: 0; padding: .5rem .75rem; border-radius: 14px; background: color-mix(in srgb, var(--panel) 65%, transparent); font-weight: 700; }
+.key { display: grid; justify-content: start; justify-items: start; text-align: left; align-content: start; gap: .125rem; min-height: 60px; min-width: 0; padding: .5rem .75rem; border-radius: 14px; background: color-mix(in srgb, var(--panel) 65%, transparent); font-weight: 700; }
 .key small { font-size: .875rem; font-weight: 500; color: color-mix(in srgb, var(--ink) 88%, transparent); }
 button.key:hover { background: var(--panel); }
 .key .name { display: flex; align-items: center; gap: .5rem; font-weight: 500; }
