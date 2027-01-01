@@ -1,7 +1,7 @@
 import * as store from './store.js';
 import { makeBackup, readBackup } from './backup.js';
 import icons from './icons.js';
-import { summary, incomeFor, dueIncome, salaryFor, upcomingBills, savingDue, billsFor, plans, cheer, usedMonths, clearing, REMIND, leftoverPrompt, parseCents, live, today, monthOf, addMonths, lastDay, daysBetween } from './calc.js';
+import { summary, incomeFor, dueIncome, salaryFor, upcomingBills, savingDue, arrangeBills, billsFor, plans, cheer, usedMonths, clearing, REMIND, leftoverPrompt, parseCents, live, today, monthOf, addMonths, lastDay, daysBetween } from './calc.js';
 
 const root = document.getElementById('app'), dialog = document.getElementById('dialog');
 const CATEGORY_ICONS = { Food: 'utensils', Transport: 'bus', Shopping: 'shopping-bag', Health: 'heart-pulse', Fun: 'party-popper', Family: 'users', Other: 'ellipsis' };
@@ -361,8 +361,8 @@ const inOut = cents => amountText(signed(cents), cents > 0 ? 'good' : 'warn');
 const flash = (li, r) => { if (r && Date.now() - r.updatedAt < 500) li.classList.add('new'); return li; };
 const totalOf = dues => dues.length > 0 && `${money(dues.reduce((t, d) => t + d.cents, 0))} in total for ${plural(dues.length, 'bill')}.`;
 const unpaidOf = dues => dues.length > 0 && `${money(dues.reduce((t, d) => t + d.cents, 0))} unpaid for ${plural(dues.length, 'bill')}.`;
-function section(title, items, empty, action, note) {
-  return h('section', {}, h('div', { class: 'row' }, h('h2', {}, title), action), note && h('p', { class: 'total' }, note),
+function section(title, items, empty, action, note, tools) {
+  return h('section', {}, h('div', { class: 'row' }, h('h2', {}, title), action), note && h('p', { class: 'total' }, note), tools,
     items.length ? h('ul', { class: 'list' }, items) : h('p', { class: 'empty' }, empty));
 }
 const addButton = (text, onclick) => h('button', { class: 'plain', onclick }, icon('plus'), text);
@@ -466,12 +466,22 @@ function planItem(p) {
   li.classList.add('plan');
   return li;
 }
+// How the Bills page is filtered and sorted. Back to normal after a reload, so no bill stays hidden.
+const billView = { show: 'all', by: 'due' };
+function choices(key, label, options) {
+  return h('fieldset', { class: 'segments slim' }, h('legend', {}, label), options.map(([value, text]) => h('label', {}, h('input', { type: 'radio', name: key, value, checked: billView[key] === value,
+    onchange: () => { billView[key] = value; render(); root.querySelector(`input[name=${key}]:checked`)?.focus(); } }), text)));
+}
 function Bills(all) {
   const running = plans(all).filter(p => p.left || monthOf(p.finishedOn) === monthOf(today()));
-  const list = billsFor(all, month), s = summary(all, month);
-  return [section('Bills', list.map(billItem), 'No bills this month. Add rent, internet or anything with a due date.', addButton('Add bill', () => billForm()), list.length > 0 && `${money(s.unpaid)} unpaid, ${money(s.bills - s.unpaid)} paid.`),
-    running.length > 0 && section('Payment plans', running.map(planItem)),
-    month === monthOf(today()) && upcomingBills(all, month).length > 0 && section('Coming up', upcomingBills(all, month).map(billItem), '', null, totalOf(upcomingBills(all, month)))];
+  const bills = billsFor(all, month), s = summary(all, month), next = month === monthOf(today()) ? upcomingBills(all, month) : [];
+  const many = bills.length + next.length > 1, show = many ? billView.show : 'all', by = many ? billView.by : 'due';
+  const list = arrangeBills(bills, show, by), count = bills.filter(d => !d.paidOn).length;
+  const empty = show === 'unpaid' && bills.length ? 'Nothing left to pay this month.' : show === 'paid' && bills.length ? 'Nothing paid yet this month.' : 'No bills this month. Add rent, internet or anything with a due date.';
+  return [section('Bills', list.map(billItem), empty, addButton('Add bill', () => billForm()), bills.length > 0 && `${money(s.unpaid)} unpaid, ${money(s.bills - s.unpaid)} paid.`,
+    many && h('div', { class: 'col tight tools' }, choices('show', 'Show', [['all', `All (${bills.length})`], ['unpaid', `Unpaid (${count})`], ['paid', `Paid (${bills.length - count})`]]), choices('by', 'Sort by', [['due', 'Due date'], ['amount', 'Highest'], ['name', 'Name']]))),
+    show !== 'paid' && running.length > 0 && section('Payment plans', running.map(planItem)),
+    show !== 'paid' && next.length > 0 && section('Coming up', arrangeBills(next, 'all', by).map(billItem), '', null, totalOf(next))];
 }
 // Received salary for the last six months; tapping a month opens it.
 function salaryChart(all) {

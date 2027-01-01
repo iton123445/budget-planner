@@ -144,6 +144,12 @@ fun salaryFor(records: List<Record>, month: String): Salary {
 }
 
 /** The next unpaid date after [month] for each bill. */
+/** Bills to look at: "all", "unpaid" or "paid", by "due", "amount" (highest first) or "name". Unpaid ones always come first. */
+fun arrangeBills(list: List<Due>, show: String, by: String): List<Due> {
+    val order: Comparator<Due> = when (by) { "amount" -> compareByDescending { it.cents }; "name" -> compareBy { it.name.lowercase() }; else -> compareBy { it.due ?: "" } }
+    return list.filter { show == "all" || (show == "paid") == (it.paidOn != null) }.sortedWith(compareBy<Due> { it.paidOn != null }.then(order).thenBy { it.due ?: "" })
+}
+
 fun upcomingBills(records: List<Record>, month: String): List<Due> {
     val next = addMonths(month, 1)
     return records.live("bill").flatMap { b ->

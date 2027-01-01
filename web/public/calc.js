@@ -90,6 +90,13 @@ export function billsFor(records, month) {
   return dues.sort((a, b) => (a.paidOn ? 1 : 0) - (b.paidOn ? 1 : 0) || (a.due || '').localeCompare(b.due || ''));
 }
 
+/** Bills to look at: 'all', 'unpaid' or 'paid', by 'due', 'amount' (highest first) or 'name'. Unpaid ones always come first. */
+export function arrangeBills(list, show, by) {
+  const order = { due: (a, b) => (a.due || '').localeCompare(b.due || ''), amount: (a, b) => b.cents - a.cents, name: (a, b) => a.name.toLowerCase() < b.name.toLowerCase() ? -1 : a.name.toLowerCase() > b.name.toLowerCase() ? 1 : 0 }[by];
+  return list.filter(d => show === 'all' || (show === 'paid') === !!d.paidOn)
+    .sort((a, b) => (a.paidOn ? 1 : 0) - (b.paidOn ? 1 : 0) || order(a, b) || (a.due || '').localeCompare(b.due || ''));
+}
+
 /** Dates a salary or saving schedule falls on, from `start` to `end`. Weeks start on Monday and count from the schedule's first week. */
 function paydayDates(p, start, end) {
   const out = new Set(), first = p.from > start ? p.from : start;

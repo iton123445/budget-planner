@@ -202,3 +202,4 @@ input.switch:checked { background: var(--accent); border-color: var(--accent); }
 .fold-row > .icon { transition: transform .2s; } .fold.open .fold-row > .icon { transform: rotate(90deg); } .fold .inside { padding: .25rem 0 1.25rem; }
 /* Wide content wraps inside its card or form instead of stretching it past the screen. */
 .hero, .col, .notice, .segments, form, label { min-width: 0; } .hero, .col, form, label:not(.check, .chip, .segments label) { grid-template-columns: minmax(0, 1fr); }
+.tools { margin: .75rem 0 1rem; } .slim label { min-height: 44px; font-size: .9375rem; white-space: nowrap; } .slim legend { font-size: .875rem; color: var(--muted); margin-bottom: .25rem; }

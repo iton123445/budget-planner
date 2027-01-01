@@ -731,19 +731,40 @@ private fun PlanEntry(plan: Plan, records: List<Record>, money: Money, actions: 
     }
 }
 
+// How the Bills page is filtered and sorted. Back to normal when the app restarts, so no bill stays hidden.
+private var billShow by mutableStateOf("all")
+private var billSort by mutableStateOf("due")
+@Composable
+private fun BillChoices(label: String, chosen: String, options: List<Pair<String, String>>, pick: (String) -> Unit) = Column(Modifier.padding(top = 8.dp)) {
+    Text(label, Modifier.padding(bottom = 4.dp), color = LocalPalette.current.muted, style = MaterialTheme.typography.bodySmall)
+    SameSize(3, options.size) { i, size -> Choice(chosen == options[i].first, options[i].second, size.testTag("bills-${options[i].first}")) { pick(options[i].first) } }
+}
+
 private fun LazyListScope.bills(records: List<Record>, month: String, money: Money, actions: Actions) {
-    val list = billsFor(records, month)
+    val bills = billsFor(records, month)
+    val next = if (month == monthOf(today())) upcomingBills(records, month) else emptyList()
+    val many = bills.size + next.size > 1
+    val show = if (many) billShow else "all"
+    val sort = if (many) billSort else "due"
+    val list = arrangeBills(bills, show, sort)
+    val unpaid = bills.count { it.paidOn == null }
     val s = summary(records, month)
     item("title") { Title("Bills", "Add bill") { actions.open(Form.Bill(null)) } }
-    if (list.isNotEmpty()) item("total") { Total("${money(s.unpaid)} unpaid, ${money(s.bills - s.unpaid)} paid.") }
-    if (list.isEmpty()) item("empty") { Empty("No bills this month. Add rent, internet or anything with a due date.") }
+    if (bills.isNotEmpty()) item("total") { Total("${money(s.unpaid)} unpaid, ${money(s.bills - s.unpaid)} paid.") }
+    if (many) item("choices") {
+        Column(Modifier.padding(bottom = 12.dp)) {
+            BillChoices("Show", show, listOf("all" to "All (${bills.size})", "unpaid" to "Unpaid ($unpaid)", "paid" to "Paid (${bills.size - unpaid})")) { billShow = it }
+            BillChoices("Sort by", sort, listOf("due" to "Due date", "amount" to "Highest", "name" to "Name")) { billSort = it }
+        }
+    }
+    if (list.isEmpty()) item("empty") { Empty(if (show == "unpaid" && bills.isNotEmpty()) "Nothing left to pay this month." else if (show == "paid" && bills.isNotEmpty()) "Nothing paid yet this month." else "No bills this month. Add rent, internet or anything with a due date.") }
     items(list, { it.paymentId ?: "${it.billId}:${it.month}" }) { BillEntry(it, records, money, actions, Modifier.animateItem()) }
+    if (show == "paid") return
     val running = plans(records).filter { it.left > 0 || monthOf(it.finishedOn!!) == monthOf(today()) }
     if (running.isNotEmpty()) item("plans-title") { Title("Payment plans") }
     items(running, { "plan-${it.billId}" }) { PlanEntry(it, records, money, actions, Modifier.animateItem()) }
-    val next = if (month == monthOf(today())) upcomingBills(records, month) else emptyList()
     if (next.isNotEmpty()) item("next-title") { Title("Coming up"); Total(totalOf(next, money)) }
-    items(next, { "next-${it.billId}:${it.month}" }) { BillEntry(it, records, money, actions, Modifier.animateItem()) }
+    items(arrangeBills(next, "all", sort), { "next-${it.billId}:${it.month}" }) { BillEntry(it, records, money, actions, Modifier.animateItem()) }
 }
 
 private fun LazyListScope.moneyScreen(records: List<Record>, month: String, money: Money, actions: Actions) {
