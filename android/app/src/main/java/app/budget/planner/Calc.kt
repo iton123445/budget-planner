@@ -35,12 +35,15 @@ data class Recap(val months: List<Pair<String, Long>>, val received: Long, val p
 data class RecapReady(val count: Int, val end: String, val next: String)
 data class Leftover(val month: String, val cents: Long)
 data class SavingDue(val cents: Long, val date: String, val skip: List<String>)
+data class PerDay(val days: Int, val cents: Long)
 data class Salary(val received: Long, val expected: Long, val count: Int)
 
 fun monthOf(date: String) = date.take(7)
 fun addMonths(month: String, n: Int) = YearMonth.parse(month).plusMonths(n.toLong()).toString()
 fun lastDay(month: String) = YearMonth.parse(month).atEndOfMonth().toString()
 fun daysBetween(from: String, to: String) = ChronoUnit.DAYS.between(LocalDate.parse(from), LocalDate.parse(to)).toInt()
+/** What is free, spread over the days left this month, today included. */
+fun perDay(free: Long, now: String) = (daysBetween(now, lastDay(monthOf(now))) + 1).let { PerDay(it, Math.floorDiv(free, it.toLong())) }
 fun today() = LocalDate.now().toString()
 private fun onDay(month: String, day: Int) = YearMonth.parse(month).let { it.atDay(minOf(day, it.lengthOfMonth())) }.toString()
 

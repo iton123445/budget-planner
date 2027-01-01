@@ -82,6 +82,12 @@ class CalcTest {
         assertEquals(listOf("changed", "lost", "gone"), toRestore(now, listOf(rec("same", 1), rec("changed", 2), rec("lost", 3), rec("gone", 5), rec("kept", 6, true))).map { it.id })
     }
 
+    @Test fun freeMoneyPerDay() {
+        assertEquals(PerDay(31, 136204), perDay(4222350, "2027-01-01"))
+        assertEquals(PerDay(1, 5000), perDay(5000, "2027-01-31"))
+        assertEquals(PerDay(3, 33), perDay(100, "2028-02-27"))
+    }
+
     @Test fun amounts() {
         assertEquals(150050L, parseCents("1,500.50"))
         assertEquals(10L, parseCents("0.1"))

@@ -53,6 +53,7 @@ class PlannerTest {
         picture("login")
         app.onNodeWithText("Log in").performClick()
         app.waitUntil(90_000) { app.onAllNodes(hasTestTag("big") and hasText("800.00", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        app.onNodeWithTag("per-day", true).assertExists()
         picture("home")
 
         val context = tools.targetContext
@@ -75,7 +76,15 @@ class PlannerTest {
         gone("spent on Food")
         app.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription("Mark Water as paid"))
         picture("home-lower")
+        // Stop the clock halfway to see the stamp.
+        app.mainClock.autoAdvance = false
         app.onNodeWithContentDescription("Mark Water as paid").performClick()
+        app.mainClock.advanceTimeBy(700)
+        app.onNodeWithTag("stamp", true).assertExists()
+        Thread.sleep(500)
+        picture("stamp")
+        app.mainClock.autoAdvance = true
+        app.waitUntil(30_000) { app.onAllNodesWithTag("stamp", true).fetchSemanticsNodes().isEmpty() }
         app.onNode(hasScrollToNodeAction()).performScrollToIndex(0)
         big("1,050.00")
 
@@ -295,23 +304,31 @@ class PlannerTest {
         app.onNode(isToggleable()).performScrollTo().performClick()
         app.onNode(isToggleable()).assertIsOn()
         picture("recap-share-amounts")
-        app.onNodeWithText("Video").performScrollTo().performClick()
-        waitFor(hasText("Making your video\u2026"))
-        Thread.sleep(2_000)
-        picture("recap-video-making")
-        app.waitUntil(90_000) { app.onAllNodesWithText("Save video").fetchSemanticsNodes().isNotEmpty() }
-        picture("recap-video")
-        // It is a real video of about 6 seconds, and other apps can read it.
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val film = shareFile(context, "budget-recap.mp4")
-        InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.let { film.copyTo(File(it, "recap.mp4"), true) }
-        android.media.MediaMetadataRetriever().apply { setDataSource(context, shareUri(context, film)) }.use { video ->
-            val long = video.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong()
-            assertTrue("$long ms", long in 5_500..7_500)
-            val last = video.getFrameAtTime(long * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST)!!
-            val corner = last.getPixel(last.width / 2, last.height - 20)
-            assertTrue("the card's green", android.graphics.Color.green(corner) in 40..75 && android.graphics.Color.red(corner) < 40)
+        for (design in Design.entries) {
+            app.onNodeWithText(design.label).performScrollTo().performClick()
+            waitFor(hasText("Save picture"))
+            picture("recap-share-${design.label.lowercase()}")
         }
+        // Each design makes a real video of about 6 seconds that other apps can read, ending on its own color.
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val colors = mapOf(Design.CLASSIC to 0x10382B, Design.RING to 0x042C53, Design.COINS to 0x085041, Design.RECEIPT to 0x14654A)
+        app.onNodeWithText("Video").performScrollTo().performClick()
+        for ((design, color) in colors) {
+            app.onNodeWithText(design.label).performScrollTo().performClick()
+            waitFor(hasText("Making your video\u2026"))
+            if (design == Design.RECEIPT) { Thread.sleep(2_000); picture("recap-video-making") }
+            app.waitUntil(90_000) { app.onAllNodesWithText("Save video").fetchSemanticsNodes().isNotEmpty() }
+            val film = shareFile(context, "budget-recap.mp4")
+            InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")?.let { film.copyTo(File(it, "recap-${design.label.lowercase()}.mp4"), true) }
+            android.media.MediaMetadataRetriever().apply { setDataSource(context, shareUri(context, film)) }.use { video ->
+                val long = video.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong()
+                assertTrue("$design $long ms", long in 5_500..7_500)
+                val last = video.getFrameAtTime(long * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST)!!
+                val corner = last.getPixel(last.width / 2, last.height - 12)
+                for (shift in listOf(16, 8, 0)) assertEquals("$design color", (color shr shift and 255).toFloat(), (corner shr shift and 255).toFloat(), 20f)
+            }
+        }
+        picture("recap-video")
         app.onNodeWithText("Back to my recap").performScrollTo().performClick()
         app.onNodeWithText("Done").performScrollTo().performClick()
         gone("Your last year")

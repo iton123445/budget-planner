@@ -33,6 +33,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalContext
@@ -114,7 +118,7 @@ private val LOGO = listOf(
 
 private val LOGO_PATHS by lazy { LOGO.map { PathParser().parsePathString(it.path).toPath().asAndroidPath() } }
 /** The logo for pictures and videos. [jump] says how far each piece is, from 0 (apart) to 1 (in place). */
-fun drawLogo(canvas: android.graphics.Canvas, x: Float, y: Float, scale: Float, jump: (Int) -> Float) {
+fun drawLogo(canvas: android.graphics.Canvas, x: Float, y: Float, scale: Float, colors: List<Int>? = null, jump: (Int) -> Float) {
     val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
     LOGO.forEachIndexed { i, piece ->
         val done = jump(i)
@@ -124,7 +128,7 @@ fun drawLogo(canvas: android.graphics.Canvas, x: Float, y: Float, scale: Float, 
         canvas.scale(scale, scale)
         canvas.translate(piece.from.x * left, piece.from.y * left)
         canvas.rotate(piece.turn * left, piece.middle.x, piece.middle.y)
-        paint.color = piece.color.toArgb()
+        paint.color = colors?.get(i) ?: piece.color.toArgb()
         paint.alpha = (255 * (done * 3).coerceAtMost(1f)).toInt()
         canvas.drawPath(LOGO_PATHS[i], paint)
         canvas.restore()
@@ -261,7 +265,7 @@ private val LocalViewOnly = compositionLocalOf { false }
 
 /** What every screen can do. Each change says what happened. */
 class Actions(val open: (Form) -> Unit, val go: (String) -> Unit, private val month: () -> String, private val setMonth: (String) -> Unit, val backup: () -> Unit, val restore: () -> Unit, val clear: (String?) -> Unit,
-              private val show: (String, Int, Tone, (() -> Unit)?) -> Unit) {
+              private val stamp: (String) -> Unit, private val show: (String, Int, Tone, (() -> Unit)?) -> Unit) {
     private fun now() = Store.state.value.records
     private fun removeId(id: String) { now()[id]?.let { if (!it.deleted) Store.remove(it) } }
     fun say(text: String, icon: Int = R.drawable.ic_check, tone: Tone = Tone.GOOD, undo: (() -> Unit)? = null) = show(text, icon, tone, undo)
@@ -322,6 +326,7 @@ class Actions(val open: (Form) -> Unit, val go: (String) -> Unit, private val mo
         }
         Store.put("payment", id, data = buildJsonObject { put("billId", d.billId); put("name", d.name); put("cents", d.cents); put("month", d.month); put("paidOn", today()) })
         val records = now().values.toList()
+        stamp(d.name)
         val plan = plans(records).find { it.billId == d.billId }
         val more = if (plan != null) (if (plan.left > 0) " ${plural(plan.left, "month")} left. Keep it up!" else " That was the last one. Fully paid, well done!")
             else if (billsFor(records, monthOf(today())).all { it.paidOn != null }) " Every bill this month is paid. Keep it up!" else ""
@@ -402,6 +407,8 @@ private fun Planner(state: State, status: SyncStatus, greet: Boolean, greeted: (
                 message(if (n == 0) "Everything in this backup is already here." else if (n == 1) "1 entry restored." else "$n entries restored.")
             }) { Text("Restore") } }, dismissButton = { TextButton({ restoring = null }) { Text("Cancel") } })
     }
+    // The bill just paid, and a number so paying the same one again stamps again.
+    var stamped by remember { mutableStateOf<Pair<String, Int>?>(null) }
     val actions = remember {
         Actions({ form = it }, { go(it, true) }, { month }, { month = it }, backup = { saveFile.launch("budget-backup-${today()}.json") },
             restore = { openFile.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }, clear = { period ->
@@ -410,7 +417,7 @@ private fun Planner(state: State, status: SyncStatus, greet: Boolean, greeted: (
                     context.getSystemService(android.app.NotificationManager::class.java).cancelAll()
                     show((if (period == null) "All data cleared. You can start fresh." else "${periodName(period)} is cleared.") + if (everywhere) "" else " Your account and other devices will follow when you\u2019re online.", R.drawable.ic_trash_2, Tone.WARN, null)
                 }
-            }, show = ::show)
+            }, stamp = { stamped = it to (stamped?.second ?: 0) + 1 }, show = ::show)
     }
     LaunchedEffect(Unit) { if (greet) { greeted(); actions.say("Welcome back.") } }
     if (Build.VERSION.SDK_INT >= 33) {
@@ -457,9 +464,32 @@ private fun Planner(state: State, status: SyncStatus, greet: Boolean, greeted: (
             }
         }
     }
+    stamped?.let { now -> key(now.second) { Stamp(now.first) { if (stamped == now) stamped = null } } }
     if (picking) MonthPicker(records, month, { picking = false }) { actions.showMonth(it); picking = false }
     val start = if (month == monthOf(today())) today() else "$month-01"
     form?.let { f -> key(f) { FormSheet(f, records, start, { form = null }, actions) } }
+}
+
+/** A rubber stamp when a bill gets paid. Taps go through it, and screen readers hear the message below instead. */
+@Composable
+private fun Stamp(name: String, done: () -> Unit) {
+    val time = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { time.animateTo(1f, tween(1500, easing = LinearEasing)); done() }
+    fun between(from: Float, to: Float, a: Float, b: Float) = a + (b - a) * ((time.value - from) / (to - from)).coerceIn(0f, 1f)
+    val green = Color(0xFF1F9D6B)
+    Box(Modifier.fillMaxSize().clearAndSetSemantics { testTag = "stamp" }, Alignment.Center) {
+        Column(Modifier.graphicsLayer {
+            val t = time.value
+            alpha = if (t < .78f) between(0f, .16f, 0f, 1f) else between(.78f, 1f, 1f, 0f)
+            rotationZ = between(0f, .16f, -22f, -12f)
+            val size = if (t < .16f) between(0f, .16f, 2.6f, .94f) else if (t < .24f) between(.16f, .24f, .94f, 1.03f) else between(.24f, .3f, 1.03f, 1f)
+            scaleX = size; scaleY = size
+        }.widthIn(max = 300.dp).background(Color(0xF0FFFDF6), RoundedCornerShape(18.dp)).border(6.dp, green, RoundedCornerShape(18.dp)).padding(12.dp).border(2.dp, green, RoundedCornerShape(8.dp)).padding(28.dp, 6.dp, 28.dp, 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("Paid", color = Color(0xFF14654A), fontSize = 60.sp, lineHeight = 66.sp, fontWeight = FontWeight.ExtraBold)
+            Text(name, color = Color(0xFF14654A), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
 }
 
 private fun periodName(period: String) = if (period.length == 4) period else monthName(period)
@@ -680,6 +710,18 @@ private fun LazyListScope.home(records: List<Record>, month: String, money: Mone
                 BigNumber(s.free, money, ink)
                 Text(if (s.free < 0) "Your bills, savings and spending add up to more than you\u2019ve received."
                     else "Out of ${money(s.received)} received" + (if (s.carried != 0L) " and ${money(s.carried)} carried over" else "") + ".")
+            }
+            if (current && s.free > 0) {
+                val inside = LocalPalette.current
+                val last = lastDay(monthOf(today()))
+                val (days, cents) = perDay(s.free, today())
+                Row(Modifier.fillMaxWidth().background(inside.panel.copy(alpha = .65f), RoundedCornerShape(16.dp)).padding(14.dp, 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                    Icon(painterResource(R.drawable.ic_calendar), null, Modifier.size(22.dp))
+                    Column {
+                        Text("${money(cents)} a day", Modifier.testTag("per-day"), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text(if (days == 1) "Today is the last day of the month" else "Spend about this much and it lasts until ${dayName(last)}", fontSize = 14.sp, lineHeight = 20.sp)
+                    }
+                }
             }
             val bar = LocalPalette.current
             SplitBar(listOf(bar.bills to s.bills, bar.savings to saved, bar.spent to s.spent, bar.free to s.free))

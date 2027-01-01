@@ -1,7 +1,7 @@
 import * as store from './store.js';
 import { makeBackup, readBackup } from './backup.js';
 import icons from './icons.js';
-import { summary, incomeFor, dueIncome, salaryFor, upcomingBills, savingDue, arrangeBills, recap, recapReady, praise, shareWords, recapShown, countingUp, billsFor, plans, cheer, usedMonths, clearing, REMIND, leftoverPrompt, parseCents, live, today, monthOf, addMonths, lastDay, daysBetween } from './calc.js';
+import { summary, incomeFor, dueIncome, salaryFor, upcomingBills, savingDue, arrangeBills, recap, recapReady, praise, shareWords, recapShown, countingUp, perDay, billsFor, plans, cheer, usedMonths, clearing, REMIND, leftoverPrompt, parseCents, live, today, monthOf, addMonths, lastDay, daysBetween } from './calc.js';
 
 const root = document.getElementById('app'), dialog = document.getElementById('dialog');
 const CATEGORY_ICONS = { Food: 'utensils', Transport: 'bus', Shopping: 'shopping-bag', Health: 'heart-pulse', Fun: 'party-popper', Family: 'users', Other: 'ellipsis' };
@@ -346,6 +346,7 @@ function togglePaid(d) {
     toast(`${d.name} is unpaid again.`, p && (() => store.put(p.type, p.data, p.id)), 'undo-2', 'info');
   } else {
     store.put('payment', { billId: d.billId, name: d.name, cents: d.cents, month: d.month, paidOn: today() }, `${d.billId}:${d.month}`);
+    stamp(d.name);
     toast(`${d.name} is paid: ${money(d.cents)}.${wellDone(d)}`, () => { const p = byId(`${d.billId}:${d.month}`); if (p) store.remove(p); });
   }
 }
@@ -459,6 +460,7 @@ function Home(all) {
         big,
         h('p', { class: 'muted' }, s.free < 0 ? 'Your bills, savings and spending add up to more than you’ve received.'
           : `Out of ${money(s.received)} received${s.carried ? ` and ${money(s.carried)} carried over` : ''}.`)),
+      current && s.free > 0 && dailyLine(s.free),
       splitBar([['bills', 'Bills', s.bills], ['savings', 'Savings', Math.max(0, saved)], ['spent', 'Spent', s.spent], ['left', 'Free', Math.max(0, s.free)]]),
       h('div', { class: 'legend' }, legend('bills', 'Bills', s.bills, 'Bills', s.unpaid ? (s.unpaid === s.bills ? 'Not paid yet' : `${money(s.unpaid)} unpaid`) : s.bills ? 'All paid' : ''), legend('savings', 'Savings', saved, 'Savings', toSave), legend('spent', 'Spent', s.spent, 'Money'), legend('left', 'Free', Math.max(0, s.free))),
       s.expected > 0 && h('p', { class: 'muted' }, `${money(s.expected)} more is expected this month. It isn’t counted yet.`)),
@@ -467,6 +469,19 @@ function Home(all) {
   h('div', { class: 'col' }, section('Bills to pay', coming.map(billItem), 'Nothing left to pay this month.', addButton('Add bill', () => billForm()), unpaidOf(coming)),
     later.length > 0 && h('button', { class: 'later', onclick: () => go('Bills', true) }, h('span', {}, h('strong', {}, 'Coming up later'), h('small', {}, totalOf(later))), icon('chevron-right')),
     ready && h('button', { class: 'later', onclick: () => recapSheet(month, 3) }, h('span', {}, h('strong', {}, 'Your recap'), h('small', {}, `The last 3, 6, 9 or 12 months. ${ready.count ? '' : `The next big one is ready in ${monthName(ready.next)}.`}`)), icon('chevron-right')))];
+}
+/** What is free, spread over the days left this month, today included. */
+function dailyLine(free) {
+  const { days, cents } = perDay(free, today()), last = lastDay(monthOf(today()));
+  return h('p', { class: 'per-day' }, icon('calendar'), h('span', {}, h('strong', { class: 'num' }, `${money(cents)} a day`), h('small', {}, days === 1 ? 'Today is the last day of the month' : `Spend about this much and it lasts until ${dayName(last)}`)));
+}
+/** A rubber stamp when a bill gets paid. */
+function stamp(name) {
+  if (calm()) return;
+  document.querySelector('.stamp')?.remove();
+  const mark = h('div', { class: 'stamp', 'aria-hidden': 'true' }, h('div', {}, h('strong', {}, 'Paid'), h('span', {}, name)));
+  document.body.append(mark);
+  setTimeout(() => mark.remove(), 1500);
 }
 const spanName = n => n === 12 ? '1-year' : `${n}-month`;
 const seenRecap = end => store.put('rollover', { choice: 'skip' }, `recap:${end}`);
@@ -524,7 +539,7 @@ function recapSheet(end, first, party = false) {
   const shareView = (r, count) => {
     const canvas = h('canvas', { width: 1080, height: 1350, class: 'share-card', role: 'img' }), type = videoType();
     const actions = h('div', { class: 'buttons' }), said = h('p', { class: 'muted', role: 'status' });
-    let shown = false, video = false, turn = 0;
+    let shown = false, video = false, turn = 0, design = localStorage.getItem('budget-recap-design') || 'classic';
     const ready = file => {
       const name = video ? 'video' : 'picture', canSend = navigator.canShare?.({ files: [file] });
       const save = () => {
@@ -543,7 +558,7 @@ function recapSheet(end, first, party = false) {
       actions.replaceChildren(h('button', { disabled: true }, video ? 'Making your video…' : 'Making your picture…'));
       said.textContent = video ? 'Keep this open for 6 seconds.' : '';
       try {
-        const paint = await shareCard(canvas, r, count, end, shown);
+        const paint = await shareCard(canvas, r, count, end, shown, design);
         if (stopped()) return;
         canvas.setAttribute('aria-label', paint(video ? 0 : VIDEO_MS));
         const blob = video ? await record(canvas, paint, type, stopped) : await new Promise(ok => canvas.toBlob(ok, 'image/png'));
@@ -560,7 +575,8 @@ function recapSheet(end, first, party = false) {
     };
     const pick = (label, on) => h('label', {}, h('input', { type: 'radio', name: 'kind', checked: video === on, onchange: () => { video = on; make(); } }), label);
     box.replaceChildren(...[h('h2', { id: 'dialog-title' }, 'Share my recap'),
-      type && h('fieldset', { class: 'segments slim two' }, h('legend', { class: 'hide' }, 'Picture or video'), pick('Picture', false), pick('Video', true)), canvas,
+      type && h('fieldset', { class: 'segments slim two' }, h('legend', { class: 'hide' }, 'Picture or video'), pick('Picture', false), pick('Video', true)),
+      h('fieldset', { class: 'segments slim four' }, h('legend', { class: 'hide' }, 'Design'), DESIGNS.map(([id, name]) => h('label', {}, h('input', { type: 'radio', name: 'design', checked: design === id, onchange: () => { design = id; localStorage.setItem('budget-recap-design', id); make(); } }), name))), canvas,
       h('label', { class: 'check between' }, h('span', { class: 'what' }, 'Show my amounts', h('small', {}, 'Off: no money amounts on it.')), h('input', { type: 'checkbox', class: 'switch', role: 'switch', onchange: e => { shown = e.target.checked; make(); } })),
       said, actions, h('button', { class: 'plain', onclick: () => { turn++; draw(count, false); } }, 'Back to my recap')].filter(Boolean));
     dialog.scrollTop = 0;
@@ -609,7 +625,8 @@ function record(canvas, paint, type, stopped) {
   });
 }
 /** Gets the card people can post ready. The function it gives back paints the card as it is `ms` into the video and returns its words; at VIDEO_MS it is the finished picture. RecapShare.kt draws the same one. */
-async function shareCard(canvas, r, count, end, shown) {
+const DESIGNS = [['classic', 'Classic'], ['ring', 'Ring'], ['coins', 'Coins'], ['receipt', 'Receipt']];
+async function shareCard(canvas, r, count, end, shown, design) {
   const w = shareWords(r, count, shown ? money : null), c = canvas.getContext('2d'), range = `${shortMonthYear(r.months[0].month)} to ${shortMonthYear(end)}`;
   const font = (size, weight) => `${weight} ${size}px 'Plus Jakarta Sans', sans-serif`;
   await Promise.all([500, 700, 800].map(weight => document.fonts.load(font(40, weight), w.big + 'Abc0'))).catch(() => {});
@@ -620,6 +637,84 @@ async function shareCard(canvas, r, count, end, shown) {
   const block = (x, y, width, height, radius, color) => { c.fillStyle = color; c.beginPath(); c.roundRect(x, y, width, height, radius); c.fill(); };
   const names = r.months.map(m => new Date(m.month + '-01T00:00').toLocaleDateString(undefined, { month: count > 6 ? 'narrow' : 'short' }));
   const from = [[-30, 34, -70, 7, 27], [38, -26, 95, 31, 12.5], [34, 30, -120, 36, 41.5]];
+  const title = `My ${spanName(count)} recap`, said = [`${title}, ${range}.`, `${w.label} ${w.big} ${w.line}.`, ...w.facts].join(' ');
+  const mid = (...a) => { c.textAlign = 'center'; text(...a); c.textAlign = 'left'; }, right = (...a) => { c.textAlign = 'right'; text(...a); c.textAlign = 'left'; };
+  const tools = ms => {
+    const at = (start, length) => Math.min(1, Math.max(0, (ms - start) / length)), ease = p => 1 - (1 - p) ** 3, fade = (start, paint) => { c.globalAlpha = at(start, 350); paint(); c.globalAlpha = 1; };
+    const logo = (left, top, size, colors) => LOGO.forEach(([, d], i) => {
+      const jump = at(200 + i * 150, 600), away = 1 - ease(jump), [dx, dy, turn, x, y] = from[i];
+      c.save(); c.globalAlpha = Math.min(1, jump * 3); c.translate(left, top); c.scale(size, size); c.translate(x + dx * away, y + dy * away); c.rotate(turn * away * Math.PI / 180); c.translate(-x, -y); c.fillStyle = colors[i]; c.fill(new Path2D(d)); c.restore();
+    });
+    return { at, ease, fade, logo, counted: countingUp(w, r, ease(at(1100, 1400)), shown ? money : null) };
+  };
+  const part = r.saved > 0 && r.received > 0 ? r.saved / r.received : r.saved <= 0 && r.bills > 0 ? r.onTime / r.bills : r.saved > 0 ? 1 : 0;
+  const ring = ms => {
+    const { at, ease, fade, logo, counted } = tools(ms);
+    c.fillStyle = '#042c53'; c.fillRect(0, 0, 1080, 1350);
+    logo(90, 90, 1.6, ['#ffffff', '#f6c044', '#85b7eb']);
+    fade(600, () => text('Budget planner', 200, 148, 40, 700, '#ffffff', 700));
+    fade(800, () => { mid(title, 540, 300, 60, 800, '#ffffff'); mid(range, 540, 356, 36, 500, '#b5d4f4'); });
+    const round = (to, color) => { c.beginPath(); c.arc(540, 695, 262, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * to); c.lineWidth = 54; c.lineCap = 'round'; c.strokeStyle = color; c.stroke(); };
+    fade(900, () => round(1, '#154a80'));
+    const full = Math.min(1, part) * ease(at(1100, 1600)); if (full > 0) round(full, '#f6c044');
+    fade(1100, () => { mid(w.label, 540, 610, 44, 700, '#ffffff', 400); mid(counted, 540, 735, 130, 800, '#ffffff', 400, w.big); });
+    if (shown && r.saved > 0 && r.received > 0 && part <= 1) fade(2300, () => mid(`${Math.floor(part * 100)}% of what I received`, 540, 800, 32, 500, '#b5d4f4', 380));
+    fade(2400, () => mid(w.line, 540, 1060, 46, 700, '#ffffff'));
+    w.facts.forEach((fact, i) => fade(3300 + i * 350, () => mid(fact, 540, 1150 + i * 64, 40, 500, '#b5d4f4')));
+    return said;
+  };
+  const coins = ms => {
+    const { at, ease, fade, logo, counted } = tools(ms);
+    c.fillStyle = '#085041'; c.fillRect(0, 0, 1080, 1350);
+    logo(90, 90, 1.6, ['#ffffff', '#f6c044', '#5dcaa5']);
+    fade(600, () => text('Budget planner', 200, 148, 40, 700, '#ffffff', 700));
+    fade(800, () => { text(title, 90, 300, 56, 800, '#ffffff'); text(range, 90, 356, 36, 500, '#9fe1cb'); });
+    fade(1100, () => { text(w.label, 90, 475, 48, 700, '#ffffff'); text(counted, 90, 625, 160, 800, '#f6c044', 900, w.big); });
+    fade(2200, () => text(w.line, 90, 695, 44, 500, '#ffffff'));
+    let y = 820;
+    if (r.best) {
+      const top = Math.max(...r.months.map(m => m.saved)), slot = 900 / count, wide = Math.min(slot - 10, 150);
+      r.months.forEach((m, i) => {
+        const many = m.saved > 0 ? Math.max(1, Math.round(m.saved / top * 9)) : 0, x = 90 + slot * i + (slot - wide) / 2;
+        for (let k = 0; k < many; k++) {
+          const fall = at(2400 + i * 900 / count + k * 110, 420); if (!fall) continue;
+          const y = 1092 - (k + 1) * 32 - (1 - ease(fall)) * 420;
+          c.globalAlpha = Math.min(1, fall * 3); block(x, y, wide, 30, 12, '#b9791a'); block(x, y, wide, 24, 12, '#f6c044'); block(x + wide * .18, y + 9, wide * .64, 5, 2, '#d99a24'); c.globalAlpha = 1;
+        }
+        fade(2300, () => mid(names[i], x + wide / 2, 1140, 32, 500, '#9fe1cb', slot));
+      });
+      fade(2300, () => block(90, 1095, 900, 3, 0, '#2b7a66'));
+      y = 1220;
+    }
+    w.facts.forEach((fact, i) => fade(3900 + i * 350, () => { block(90, y + i * 62 - 29, 30, 30, 15, '#f6c044'); text(fact, 142, y + i * 62, 38, 700, '#ffffff', 848); }));
+    return said;
+  };
+  const receipt = ms => {
+    const { at, ease, fade, logo, counted } = tools(ms);
+    c.fillStyle = '#14654a'; c.fillRect(0, 0, 1080, 1350);
+    const ink = '#10382b', soft = '#4b5f57', L = 220, R = 860, all = r.months.filter(m => shown ? m.saved : m.saved > 0), good = all.slice(all.length > 5 ? -4 : 0), older = all.slice(0, all.length - good.length);
+    const rows = [older.length > 0 && [`${older.length} earlier months`, shown ? money(older.reduce((sum, m) => sum + m.saved, 0)) : 'Saved'], ...good.map(m => [monthName(m.month), shown ? money(m.saved) : 'Saved']), r.bills > 0 && ['Bills paid', String(r.bills)], r.onTime > 0 && ['Paid on time', String(r.onTime)], r.finished.length > 0 && ['Plans finished', String(r.finished.length)]].filter(Boolean);
+    const foot = (rows.length ? 455 : 405) + rows.length * 54, bottom = foot + 455, slide = (1 - ease(at(0, 1500))) * -bottom;
+    c.save(); c.translate(0, Math.max(0, (1350 - bottom - 60) / 2) + slide);
+    c.fillStyle = '#fffdf6'; c.beginPath(); c.moveTo(160, 60); c.lineTo(920, 60); c.lineTo(920, bottom);
+    for (let i = 0; i < 20; i++) c.lineTo(920 - 38 * i - 19, bottom + 24), c.lineTo(920 - 38 * (i + 1), bottom);
+    c.closePath(); c.fill();
+    logo(506, 105, 1.3, [ink, '#f0a914', '#1f9d6b']);
+    const dash = y => { c.strokeStyle = '#a9b8b0'; c.lineWidth = 3; c.setLineDash([14, 10]); c.beginPath(); c.moveTo(L, y); c.lineTo(R, y); c.stroke(); c.setLineDash([]); };
+    mid('Budget planner', 540, 232, 36, 700, ink, 640); mid(title, 540, 300, 50, 800, ink, 640); mid(range, 540, 348, 32, 500, soft, 640); dash(385);
+    rows.forEach(([name, value], i) => fade(1300 + i * 220, () => { text(name, L, 440 + i * 54, 34, 500, ink, 400); right(value, R, 440 + i * 54, 34, 700, ink, 230); }));
+    dash(foot - 20);
+    fade(2400, () => mid(w.label, 540, foot + 45, 40, 700, ink, 640));
+    c.globalAlpha = at(2400, 200); mid(countingUp(w, r, ease(at(2400, 1300)), shown ? money : null), 540, foot + 165, 124, 800, '#14654a', 640, w.big); c.globalAlpha = 1;
+    fade(3500, () => mid(w.line, 540, foot + 220, 36, 500, ink, 640));
+    dash(foot + 255);
+    fade(3900, () => mid('Thank you for looking after your money', 540, foot + 308, 30, 500, soft, 640));
+    fade(4100, () => { let x = 300; for (let i = 0; x < 780; i++) { const wide = [4, 9, 5, 13, 4, 7][(i * 7 + count) % 6]; block(x, foot + 335, wide, 76, 0, ink); x += wide + [6, 10, 5][i % 3]; } });
+    c.restore();
+    return said;
+  };
+  const other = { ring, coins, receipt }[design];
+  if (other) return other;
   return ms => {
     const at = (start, length) => Math.min(1, Math.max(0, (ms - start) / length)), ease = p => 1 - (1 - p) ** 3, fade = (start, paint) => { c.globalAlpha = at(start, 350); paint(); c.globalAlpha = 1; };
     c.fillStyle = '#10382b'; c.fillRect(0, 0, 1080, 1350);

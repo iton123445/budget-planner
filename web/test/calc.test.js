@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { summary, reminders, leftoverPrompt, parseCents, paydayReminders, dueIncome, salaryFor, upcomingBills, plans, cheer, clearing, savingDue, arrangeBills, recap, recapReady, praise, shareWords, recapShown, countingUp } from '../public/calc.js';
+import { summary, reminders, leftoverPrompt, parseCents, paydayReminders, dueIncome, salaryFor, upcomingBills, plans, cheer, clearing, savingDue, arrangeBills, recap, recapReady, praise, shareWords, recapShown, countingUp, perDay } from '../public/calc.js';
 
 const cases = JSON.parse(readFileSync(new URL('../../shared/cases.json', import.meta.url)));
 for (const c of cases) test(c.name, () => {
@@ -100,4 +100,9 @@ test('the share video counts up to exactly what the picture says', () => {
   assert.deepEqual([0, .5, 1].map(p => up(r, p, String)), ['0', '40', '80']);
   assert.deepEqual([0, .5, 1].map(p => up({ ...r, saved: 0 }, p, String)), ['0', '150', '300']);
   assert.equal(up({ ...r, saved: 0, bills: 0 }, .5), 'tracking');
+});
+test('free money is spread over the days left, today included', () => {
+  assert.deepEqual(perDay(4222350, '2027-01-01'), { days: 31, cents: 136204 });
+  assert.deepEqual(perDay(5000, '2027-01-31'), { days: 1, cents: 5000 });
+  assert.deepEqual(perDay(100, '2028-02-27'), { days: 3, cents: 33 });
 });

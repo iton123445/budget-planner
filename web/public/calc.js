@@ -306,3 +306,8 @@ export function parseCents(text) {
   const [whole, part = ''] = t.split('.');
   return Number(whole) * 100 + Number(part.padEnd(2, '0')) || null;
 }
+/** What is free, spread over the days left this month, today included. */
+export function perDay(free, now) {
+  const days = daysBetween(now, lastDay(monthOf(now))) + 1;
+  return { days, cents: Math.floor(free / days) };
+}

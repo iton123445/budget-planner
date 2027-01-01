@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -42,29 +44,20 @@ const val CARD_HEIGHT = 1350
 const val VIDEO_MS = 6000f
 
 /** The card people can post, as it is some milliseconds into the video. At VIDEO_MS it is the finished picture. shareCard in app.js draws the same one. */
-class ShareCard(context: Context, private val r: Recap, private val count: Int, private val end: String, private val words: ShareWords, private val money: ((Long) -> String)?) {
+class ShareCard(context: Context, private val r: Recap, private val count: Int, private val end: String, private val words: ShareWords, private val money: ((Long) -> String)?, private val design: Design = Design.CLASSIC) {
     private val font = context.resources.getFont(R.font.jakarta)
     private val brand = context.getColor(R.color.brand)
 
-    fun draw(c: Canvas, ms: Float) {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = font }
-        var seen = 1f
-        fun at(start: Int, length: Int) = ((ms - start) / length).coerceIn(0f, 1f)
-        fun ease(p: Float) = 1 - (1 - p) * (1 - p) * (1 - p)
-        fun color(value: Int) { paint.color = value; paint.alpha = (255 * seen).toInt() }
-        fun fade(start: Int, draw: () -> Unit) { seen = at(start, 350); draw(); seen = 1f }
-        fun text(value: String, x: Float, y: Float, size: Int, weight: Int, tint: Int, width: Float = 900f, fitting: String = value) {
-            paint.fontVariationSettings = "'wght' $weight"
-            color(tint)
-            var fit = size
-            paint.textSize = fit.toFloat()
-            while (paint.measureText(fitting) > width && fit > 20) { fit -= 4; paint.textSize = fit.toFloat() }
-            c.drawText(value, x, y, paint)
+    fun draw(c: Canvas, ms: Float) = with(Brush(c, ms, font)) {
+        when (design) {
+            Design.CLASSIC -> classic()
+            Design.RING -> ring(r, count, end, words, money)
+            Design.COINS -> coins(r, count, end, words, money)
+            Design.RECEIPT -> receipt(r, count, end, words, money)
         }
-        fun block(x: Float, y: Float, width: Float, height: Float, radius: Float, tint: Int) {
-            color(tint)
-            c.drawRoundRect(x, y, x + width, y + height, radius, radius, paint)
-        }
+    }
+
+    private fun Brush.classic() {
         c.drawColor(brand)
         for (k in 0 until 4) for (i in 0 until 5) {
             val fall = at(2300 + (i * 5 + k * 7) % 12 * 70, 1100)
@@ -118,6 +111,9 @@ class ShareCard(context: Context, private val r: Recap, private val count: Int, 
     fun picture(): Bitmap = Bitmap.createBitmap(CARD_WIDTH, CARD_HEIGHT, Bitmap.Config.ARGB_8888).also { draw(Canvas(it), VIDEO_MS) }
 }
 
+/** One at a time: a stopped video cleans up its file before the next one starts writing there. */
+private val making = Mutex()
+
 /** Where a file waits while it is being shared. */
 fun shareFile(context: Context, name: String) = File(File(context.cacheDir, "share").apply { mkdirs() }, name)
 /** An address other apps may read the file from, for as long as they are sharing it. */
@@ -131,7 +127,8 @@ fun ShareRecap(r: Recap, count: Int, end: String, money: Money, back: () -> Unit
     var video by rememberSaveable { mutableStateOf(false) }
     val format: ((Long) -> String)? = remember(shown, money) { if (shown) { cents -> money(cents) } else null }
     val words = remember(r, count, format) { shareWords(r, count, format) }
-    val card = remember(words) { ShareCard(context, r, count, end, words, format) }
+    val design = Look.design
+    val card = remember(words, design) { ShareCard(context, r, count, end, words, format, design) }
     val type = if (video) "video/mp4" else "image/png"
     var tries by remember { mutableIntStateOf(0) }
     var file by remember(card, video) { mutableStateOf<File?>(null) }
@@ -141,10 +138,10 @@ fun ShareRecap(r: Recap, count: Int, end: String, money: Money, back: () -> Unit
     LaunchedEffect(card, video, tries) {
         try {
             val out = shareFile(context, if (video) "budget-recap.mp4" else "budget-recap.png")
-            withContext(Dispatchers.Default) {
+            withContext(Dispatchers.Default) { making.withLock {
                 if (video) makeVideo(out) { c, at -> card.draw(c, at); ms = at }
                 else out.outputStream().use { check(card.picture().compress(Bitmap.CompressFormat.PNG, 100, it)) }
-            }
+            } }
             ms = VIDEO_MS
             file = out
         } catch (e: CancellationException) { throw e } catch (e: Exception) { bad = true }
@@ -157,6 +154,7 @@ fun ShareRecap(r: Recap, count: Int, end: String, money: Money, back: () -> Unit
     }
     Text("Share my recap", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
     SameSize(2, 2) { i, size -> Choice(video == (i == 1), if (i == 1) "Video" else "Picture", size) { video = i == 1 } }
+    SameSize(4, Design.entries.size) { i, size -> Design.entries[i].let { Choice(design == it, it.label, size) { Look.chooseDesign(context, it) } } }
     Box(Modifier.fillMaxWidth(), Alignment.Center) {
         androidx.compose.foundation.Canvas(Modifier.height(340.dp).aspectRatio(.8f).clip(RoundedCornerShape(20.dp)).semantics { contentDescription = "${words.label} ${words.big} ${words.line}" }) {
             drawIntoCanvas {

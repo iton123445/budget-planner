@@ -49,7 +49,14 @@ object Look {
     var theme by mutableStateOf("device")
         private set
     private fun saved(context: Context) = context.getSharedPreferences("look", Context.MODE_PRIVATE)
-    fun load(context: Context) { theme = saved(context).getString("theme", null) ?: "device" }
+    /** The look of the recap people share, kept for next time. */
+    var design by mutableStateOf(Design.CLASSIC)
+        private set
+    fun load(context: Context) {
+        theme = saved(context).getString("theme", null) ?: "device"
+        design = Design.entries.find { it.name == saved(context).getString("design", null) } ?: Design.CLASSIC
+    }
+    fun chooseDesign(context: Context, value: Design) { design = value; saved(context).edit().putString("design", value.name).apply() }
     fun choose(context: Context, value: String) { theme = value; saved(context).edit().putString("theme", value).apply() }
 }
 
