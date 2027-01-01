@@ -241,6 +241,31 @@ export function leftoverPrompt(records, now) {
   return cents > 0 ? { month, cents } : null;
 }
 
+/** What happened in the `count` months up to `end`. `before` is what was saved in as many months before that, if the planner was in use then. */
+export function recap(records, end, count) {
+  const list = Array.from({ length: count }, (_, i) => addMonths(end, i - count + 1)), inside = d => list.includes(monthOf(d));
+  const of = (type, day = 'date') => live(records, type).filter(r => inside(r.data[day])), savings = live(records, 'saving');
+  const savedIn = m => sum(savings, d => monthOf(d.date) === m ? d.cents : 0), months = list.map(month => ({ month, saved: savedIn(month) }));
+  const payments = of('payment', 'paidOn').filter(r => !r.data.skipped), spending = of('expense'), by = {};
+  for (const { data: d } of spending) by[d.category] = (by[d.category] || 0) + d.cents;
+  const [top] = Object.entries(by).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+  const best = months.reduce((a, b) => b.saved > a.saved ? b : a), earlier = addMonths(list[0], -count), first = usedMonths(records).at(-1);
+  return {
+    months, received: sum(of('income'), d => d.received ? d.cents : 0), paid: sum(payments, d => d.cents), spent: sum(spending, d => d.cents), saved: sum(months.map(data => ({ data })), d => d.saved),
+    bills: payments.length, onTime: duesUntil(records, addMonths(end, 12)).filter(d => d.paidOn && !d.skipped && inside(d.paidOn) && d.paidOn <= d.due).length,
+    best: best.saved > 0 ? best.month : null, finished: plans(records).filter(p => p.finishedOn && inside(p.finishedOn)).map(p => p.name), top: top ? { name: top[0], cents: top[1] } : null,
+    before: first && first <= earlier ? Array.from({ length: count }, (_, i) => savedIn(addMonths(earlier, i))).reduce((a, b) => a + b, 0) : null
+  };
+}
+/** The recap that is ready this month: after every 3 months of using the planner, for 3, 6, 9 or 12 months. `next` is the month the following one is ready. */
+export function recapReady(records, now) {
+  const first = usedMonths(records).at(-1), month = monthOf(now);
+  if (!first || first > month) return null;
+  const used = (Number(month.slice(0, 4)) - Number(first.slice(0, 4))) * 12 + Number(month.slice(5)) - Number(first.slice(5));
+  const end = addMonths(month, -1), ready = used > 0 && used % 3 === 0, seen = live(records, 'rollover').some(r => r.id === `recap:${end}`);
+  return { count: ready && !seen ? used % 12 || 12 : 0, end, next: addMonths(month, 3 - used % 3) };
+}
+
 /** "1,500.50" -> 150050, or null when it is not a usable amount. */
 export function parseCents(text) {
   const t = text.trim().replace(/,/g, '');

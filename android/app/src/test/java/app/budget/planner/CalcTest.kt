@@ -10,7 +10,7 @@ class CalcTest {
     private fun JsonObject.text(key: String) = getValue(key).jsonPrimitive.content
 
     @Test fun sharedCases() {
-        assertTrue(cases.size >= 21)
+        assertTrue(cases.size >= 22)
         for (c in cases) {
             val name = c.text("name")
             val records = c.getValue("records").jsonArray.map { Json.decodeFromJsonElement<Record>(it) }
@@ -26,6 +26,18 @@ class CalcTest {
             assertEquals(name, (c["saving"] as? JsonObject)?.let { d -> SavingDue(d.getValue("cents").jsonPrimitive.long, d.text("date"), d.getValue("skip").jsonArray.map { it.jsonPrimitive.content }) }, savingDue(records, now))
             c["plans"]?.let { list -> assertEquals(name, list.jsonArray.map { it.jsonObject }.map { p -> listOf(p.text("name"), p.text("paid"), p.text("of"), p.text("left"), p.text("cents"), p.text("last")) },
                 plans(records).map { listOf(it.name, "${it.paid}", "${it.of}", "${it.left}", "${it.cents}", it.last) }) }
+            c["recap"]?.jsonObject?.let { want ->
+                val r = recap(records, want.text("end"), want.getValue("count").jsonPrimitive.int)
+                val got = buildJsonObject {
+                    putJsonArray("months") { r.months.forEach { (m, saved) -> addJsonObject { put("month", m); put("saved", saved) } } }
+                    put("received", r.received); put("paid", r.paid); put("spent", r.spent); put("saved", r.saved); put("bills", r.bills); put("onTime", r.onTime); put("best", r.best)
+                    putJsonArray("finished") { r.finished.forEach { add(it) } }
+                    put("top", r.top?.let { (n, cents) -> buildJsonObject { put("name", n); put("cents", cents) } } ?: JsonNull)
+                    put("before", r.before)
+                }
+                assertEquals(name, want.getValue("is").toString(), got.toString())
+            }
+            c["ready"]?.jsonObject?.let { assertEquals(name, RecapReady(it.getValue("count").jsonPrimitive.int, it.text("end"), it.text("next")), recapReady(records, now)) }
             c["clear"]?.jsonObject?.let { want ->
                 val none = JsonObject(emptyMap())
                 val changed = clearing(records, want.text("period"), c.text("today"), none)

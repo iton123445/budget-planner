@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { summary, reminders, leftoverPrompt, parseCents, paydayReminders, dueIncome, salaryFor, upcomingBills, plans, cheer, clearing, savingDue, arrangeBills } from '../public/calc.js';
+import { summary, reminders, leftoverPrompt, parseCents, paydayReminders, dueIncome, salaryFor, upcomingBills, plans, cheer, clearing, savingDue, arrangeBills, recap, recapReady } from '../public/calc.js';
 
 const cases = JSON.parse(readFileSync(new URL('../../shared/cases.json', import.meta.url)));
 for (const c of cases) test(c.name, () => {
@@ -12,6 +12,8 @@ for (const c of cases) test(c.name, () => {
   assert.equal(cheer(c.records, c.today, String), c.cheer);
   assert.deepEqual(savingDue(c.records, c.today), c.saving ?? null);
   if (c.plans) assert.deepEqual(plans(c.records).map(({ name, paid, of, left, cents, last }) => ({ name, paid, of, left, cents, last })), c.plans);
+  if (c.recap) assert.deepEqual(recap(c.records, c.recap.end, c.recap.count), c.recap.is);
+  if (c.ready) assert.deepEqual(recapReady(c.records, c.today), c.ready);
   if (c.clear) {
     const changed = clearing(c.records, c.clear.period, c.today, null), ids = f => changed.filter(f).map(r => r.id).sort();
     assert.deepEqual(ids(r => r.deleted && !Object.keys(r.data).length), c.clear.gone);
@@ -44,4 +46,14 @@ test('bills can be filtered and sorted, unpaid first', () => {
   assert.equal(names('unpaid', 'name'), 'Gym Internet rent');
   assert.equal(names('paid', 'due'), 'Water');
   assert.equal(list[0].name, 'rent'); // The list given stays as it was.
+});
+
+test('a recap is ready after every 3 months, until it is opened', () => {
+  const entry = { id: 'e', type: 'expense', data: { cents: 1, category: 'Food', note: '', date: '2026-01-15' } }, seen = { id: 'recap:2026-03', type: 'rollover', data: { choice: 'skip' } };
+  const count = (now, ...more) => recapReady([entry, ...more], now).count;
+  assert.deepEqual(['2026-01-20', '2026-02-01', '2026-04-01', '2026-05-01', '2026-07-31', '2026-10-01', '2027-01-01', '2027-04-02', '2028-01-01'].map(d => count(d)), [0, 0, 3, 0, 6, 9, 12, 3, 12]);
+  assert.equal(count('2026-04-02', seen), 0);
+  assert.equal(count('2026-07-02', seen), 6);
+  assert.equal(recapReady([entry], '2026-02-01').next, '2026-04');
+  assert.equal(recapReady([], '2026-02-01'), null);
 });

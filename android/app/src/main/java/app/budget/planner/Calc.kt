@@ -29,6 +29,10 @@ data class Summary(
     val leftover get() = carried + received - bills - saved - spent
     val free get() = leftover - reserve
 }
+data class Recap(val months: List<Pair<String, Long>>, val received: Long, val paid: Long, val spent: Long, val saved: Long, val bills: Int, val onTime: Int,
+                 val best: String?, val finished: List<String>, val top: Pair<String, Long>?, val before: Long?)
+/** [count] is 0 when no recap is waiting. [next] is the month the following one is ready. */
+data class RecapReady(val count: Int, val end: String, val next: String)
 data class Leftover(val month: String, val cents: Long)
 data class SavingDue(val cents: Long, val date: String, val skip: List<String>)
 data class Salary(val received: Long, val expected: Long, val count: Int)
@@ -244,6 +248,34 @@ fun clearing(records: List<Record>, period: String?, now: String, settings: Json
     }
     // Salary days nobody recorded would otherwise show up as expected again.
     return stored + months.flatMap { incomeFor(records, it) }.filter { it.id !in known && it.date <= now }.map(::gone)
+}
+
+/** What happened in the [count] months up to [end]. "before" is what was saved in as many months before that, if the planner was in use then. */
+fun recap(records: List<Record>, end: String, count: Int): Recap {
+    val list = (1 - count..0).map { addMonths(end, it) }
+    fun of(type: String, day: String = "date") = records.live(type).filter { monthOf(it.str(day)) in list }
+    fun savedIn(m: String) = records.live("saving").filter { monthOf(it.date) == m }.sumOf { it.cents }
+    val months = list.map { it to savedIn(it) }
+    val payments = of("payment", "paidOn").filter { !it.flag("skipped") }
+    val spending = of("expense")
+    val earlier = addMonths(list.first(), -count)
+    val first = usedMonths(records).lastOrNull()
+    return Recap(
+        months, of("income").filter { it.flag("received") }.sumOf { it.cents }, payments.sumOf { it.cents }, spending.sumOf { it.cents }, months.sumOf { it.second },
+        payments.size, duesUntil(records, addMonths(end, 12)).count { it.paidOn != null && !it.skipped && monthOf(it.paidOn) in list && it.paidOn <= it.due!! },
+        months.maxBy { it.second }.takeIf { it.second > 0 }?.first, plans(records).filter { it.finishedOn != null && monthOf(it.finishedOn) in list }.map { it.name },
+        spending.groupBy { it.str("category") }.map { (name, all) -> name to all.sumOf { it.cents } }.sortedWith(compareByDescending<Pair<String, Long>> { it.second }.thenBy { it.first }).firstOrNull(),
+        if (first != null && first <= earlier) (0 until count).sumOf { savedIn(addMonths(earlier, it)) } else null
+    )
+}
+/** The recap that is ready this month: after every 3 months of using the planner, for 3, 6, 9 or 12 months. */
+fun recapReady(records: List<Record>, now: String): RecapReady? {
+    val month = monthOf(now)
+    val first = usedMonths(records).lastOrNull()?.takeIf { it <= month } ?: return null
+    val used = ChronoUnit.MONTHS.between(YearMonth.parse(first), YearMonth.parse(month)).toInt()
+    val end = addMonths(month, -1)
+    val waiting = used > 0 && used % 3 == 0 && records.live("rollover").none { it.id == "recap:$end" }
+    return RecapReady(if (!waiting) 0 else if (used % 12 == 0) 12 else used % 12, end, addMonths(month, 3 - used % 3))
 }
 
 fun leftoverPrompt(records: List<Record>, now: String): Leftover? {
