@@ -285,6 +285,7 @@ class Actions(val open: (Form) -> Unit, val go: (String) -> Unit, private val mo
     }
     fun putAside(due: SavingDue, money: Money) = save("saving", null, "${money(due.cents)} saved. Keep it up!", R.drawable.ic_piggy_bank,
         buildJsonObject { put("cents", due.cents); put("date", today()); put("leftover", false) })
+    fun seenRecap(end: String) = Store.put("rollover", "recap:$end", data = buildJsonObject { put("choice", "skip") })
     fun skipSaving(due: SavingDue) {
         val ids = due.skip.map { "saveskip:$it" }
         ids.forEach { Store.put("rollover", it, data = buildJsonObject { put("choice", "skip") }) }
@@ -602,6 +603,18 @@ private fun LazyListScope.home(records: List<Record>, month: String, money: Mone
     val waiting = if (current) dueIncome(records, today()).reversed() else emptyList()
     // Always first, so cards that arrive after a sync show up instead of landing above the screen.
     item("top") { Spacer(Modifier.height(1.dp)) }
+    val ready = if (current) recapReady(records, today()) else null
+    if (ready != null && ready.count > 0) item("recap-ready") {
+        val p = LocalPalette.current
+        Column(Modifier.animateItem().padding(bottom = 16.dp).fillMaxWidth().background(p.lowBg, RoundedCornerShape(20.dp)).padding(20.dp), Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(painterResource(R.drawable.ic_party_popper), null, Modifier.size(24.dp), tint = p.low)
+                Text("Your ${spanName(ready.count)} recap is ready", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            }
+            Text("See what you received, paid and saved.")
+            ButtonPair("See my recap", { actions.open(Form.Recap(ready.end, ready.count, true)); actions.seenRecap(ready.end) }, "Later") { actions.seenRecap(ready.end) }
+        }
+    }
     if (current) leftoverPrompt(records, today())?.let { left ->
         item("leftover") {
             fun choose(save: Boolean) = actions.leftover(left.month, left.cents, save, money)
@@ -718,6 +731,16 @@ private fun LazyListScope.home(records: List<Record>, month: String, money: Mone
             Column(Modifier.weight(1f)) {
                 Text("Coming up later", fontWeight = FontWeight.SemiBold)
                 Text(totalOf(later, money), color = p.muted, fontSize = 15.sp)
+            }
+            Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.size(22.dp), tint = p.accent)
+        }
+    }
+    if (ready != null) item("recap") {
+        val p = LocalPalette.current
+        Row(Modifier.animateItem().padding(top = 16.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(p.tile).clickable { actions.open(Form.Recap(month, 3, false)) }.padding(20.dp, 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Your recap", fontWeight = FontWeight.SemiBold)
+                Text("The last 3, 6, 9 or 12 months." + if (ready.count == 0) " The next big one is ready in ${monthName(ready.next)}." else "", color = p.muted, fontSize = 15.sp, lineHeight = 21.sp)
             }
             Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.size(22.dp), tint = p.accent)
         }

@@ -268,6 +268,18 @@ fun recap(records: List<Record>, end: String, count: Int): Recap {
         if (first != null && first <= earlier) (0 until count).sumOf { savedIn(addMonths(earlier, it)) } else null
     )
 }
+/** One kind, true sentence about a recap. */
+fun praise(r: Recap, count: Int, money: (Long) -> String): String {
+    val part = if (r.received > 0) r.saved * 100 / r.received else 0
+    return when {
+        r.received == 0L && r.paid == 0L && r.spent == 0L && r.saved == 0L -> "Nothing here yet. Your recap fills up as you log income, bills and savings."
+        r.saved > 0 && r.before != null && r.saved > r.before -> "That\u2019s ${money(r.saved - r.before)} more than the ${if (count == 12) "year" else "$count months"} before. Great job!"
+        r.saved > 0 && part in 1..100 -> "You kept $part% of everything you received. Great job!"
+        r.saved > 0 -> "Every bit you save counts. Keep it up!"
+        r.bills > 0 -> "You paid ${r.bills} ${if (r.bills == 1) "bill" else "bills"}. That takes discipline. Well done!"
+        else -> "You kept track of your money. That\u2019s how it starts. Keep going!"
+    }
+}
 /** The recap that is ready this month: after every 3 months of using the planner, for 3, 6, 9 or 12 months. */
 fun recapReady(records: List<Record>, now: String): RecapReady? {
     val month = monthOf(now)

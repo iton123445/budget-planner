@@ -36,6 +36,7 @@ class CalcTest {
                     put("before", r.before)
                 }
                 assertEquals(name, want.getValue("is").toString(), got.toString())
+                assertEquals(name, want.text("praise"), praise(r, want.getValue("count").jsonPrimitive.int) { "$it" })
             }
             c["ready"]?.jsonObject?.let { assertEquals(name, RecapReady(it.getValue("count").jsonPrimitive.int, it.text("end"), it.text("next")), recapReady(records, now)) }
             c["clear"]?.jsonObject?.let { want ->

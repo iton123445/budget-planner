@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { summary, reminders, leftoverPrompt, parseCents, paydayReminders, dueIncome, salaryFor, upcomingBills, plans, cheer, clearing, savingDue, arrangeBills, recap, recapReady } from '../public/calc.js';
+import { summary, reminders, leftoverPrompt, parseCents, paydayReminders, dueIncome, salaryFor, upcomingBills, plans, cheer, clearing, savingDue, arrangeBills, recap, recapReady, praise } from '../public/calc.js';
 
 const cases = JSON.parse(readFileSync(new URL('../../shared/cases.json', import.meta.url)));
 for (const c of cases) test(c.name, () => {
@@ -12,7 +12,11 @@ for (const c of cases) test(c.name, () => {
   assert.equal(cheer(c.records, c.today, String), c.cheer);
   assert.deepEqual(savingDue(c.records, c.today), c.saving ?? null);
   if (c.plans) assert.deepEqual(plans(c.records).map(({ name, paid, of, left, cents, last }) => ({ name, paid, of, left, cents, last })), c.plans);
-  if (c.recap) assert.deepEqual(recap(c.records, c.recap.end, c.recap.count), c.recap.is);
+  if (c.recap) {
+    const r = recap(c.records, c.recap.end, c.recap.count);
+    assert.deepEqual(r, c.recap.is);
+    assert.equal(praise(r, c.recap.count, String), c.recap.praise);
+  }
   if (c.ready) assert.deepEqual(recapReady(c.records, c.today), c.ready);
   if (c.clear) {
     const changed = clearing(c.records, c.clear.period, c.today, null), ids = f => changed.filter(f).map(r => r.id).sort();
@@ -56,4 +60,14 @@ test('a recap is ready after every 3 months, until it is opened', () => {
   assert.equal(count('2026-07-02', seen), 6);
   assert.equal(recapReady([entry], '2026-02-01').next, '2026-04');
   assert.equal(recapReady([], '2026-02-01'), null);
+});
+
+test('a recap only praises what really happened', () => {
+  const r = { received: 0, paid: 0, spent: 0, saved: 0, bills: 0, before: null }, say = more => praise({ ...r, ...more }, 12, String);
+  assert.match(say({}), /^Nothing here yet/);
+  assert.match(say({ received: 1000, saved: 250, before: 250 }), /kept 25%/);
+  assert.match(say({ received: 1000, saved: 250, before: 50 }), /200 more than the year before/);
+  assert.match(say({ received: 100, saved: 250 }), /Every bit/);
+  assert.match(say({ received: 1000, saved: -50, paid: 10, bills: 1 }), /paid 1 bill\./);
+  assert.match(say({ received: 1000 }), /kept track/);
 });

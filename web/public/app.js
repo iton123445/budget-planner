@@ -1,7 +1,7 @@
 import * as store from './store.js';
 import { makeBackup, readBackup } from './backup.js';
 import icons from './icons.js';
-import { summary, incomeFor, dueIncome, salaryFor, upcomingBills, savingDue, arrangeBills, billsFor, plans, cheer, usedMonths, clearing, REMIND, leftoverPrompt, parseCents, live, today, monthOf, addMonths, lastDay, daysBetween } from './calc.js';
+import { summary, incomeFor, dueIncome, salaryFor, upcomingBills, savingDue, arrangeBills, recap, recapReady, praise, billsFor, plans, cheer, usedMonths, clearing, REMIND, leftoverPrompt, parseCents, live, today, monthOf, addMonths, lastDay, daysBetween } from './calc.js';
 
 const root = document.getElementById('app'), dialog = document.getElementById('dialog');
 const CATEGORY_ICONS = { Food: 'utensils', Transport: 'bus', Shopping: 'shopping-bag', Health: 'heart-pulse', Fun: 'party-popper', Family: 'users', Other: 'ellipsis' };
@@ -432,7 +432,11 @@ function Home(all) {
   const toSave = s.reserve ? (s.reserve === saved ? 'Not saved yet' : `${money(s.reserve)} not saved yet`) : s.saved > 0 ? 'Saved' : '';
   const big = h('p', { class: 'big num' });
   countTo(big, s.free);
+  const ready = current && recapReady(all, today());
   return [h('div', { class: 'col' },
+    ready && ready.count > 0 && h('section', { class: 'notice recap-ready' }, h('h2', {}, icon('party-popper'), `Your ${spanName(ready.count)} recap is ready`),
+      h('p', {}, 'See what you received, paid and saved.'),
+      h('div', { class: 'buttons' }, h('button', { class: 'main', onclick: () => { recapSheet(ready.end, ready.count, true); seenRecap(ready.end); } }, 'See my recap'), h('button', { onclick: () => seenRecap(ready.end) }, 'Later'))),
     prompt && h('section', { class: 'notice payday' },
       h('p', {}, h('strong', {}, `You have ${money(prompt.cents)} left from ${monthName(prompt.month)}.`), ' What should happen to it?'),
       h('div', { class: 'buttons' }, h('button', { class: 'main', onclick: () => choose('save') }, 'Move to savings'),
@@ -461,7 +465,47 @@ function Home(all) {
     line && h('p', { class: 'cheer' }, icon('party-popper'), h('span', {}, line)),
     !viewOnly() && quick),
   h('div', { class: 'col' }, section('Bills to pay', coming.map(billItem), 'Nothing left to pay this month.', addButton('Add bill', () => billForm()), unpaidOf(coming)),
-    later.length > 0 && h('button', { class: 'later', onclick: () => go('Bills', true) }, h('span', {}, h('strong', {}, 'Coming up later'), h('small', {}, totalOf(later))), icon('chevron-right')))];
+    later.length > 0 && h('button', { class: 'later', onclick: () => go('Bills', true) }, h('span', {}, h('strong', {}, 'Coming up later'), h('small', {}, totalOf(later))), icon('chevron-right')),
+    ready && h('button', { class: 'later', onclick: () => recapSheet(month, 3) }, h('span', {}, h('strong', {}, 'Your recap'), h('small', {}, `The last 3, 6, 9 or 12 months. ${ready.count ? '' : `The next big one is ready in ${monthName(ready.next)}.`}`)), icon('chevron-right')))];
+}
+const spanName = n => n === 12 ? '1-year' : `${n}-month`;
+const seenRecap = end => store.put('rollover', { choice: 'skip' }, `recap:${end}`);
+/** What happened over the last months, with the good parts first. `party`: it was just earned, so the pieces of the logo rain down. */
+function recapSheet(end, first, party = false) {
+  const all = store.records(), now = monthOf(today()), box = h('div', { class: 'recap col tight' });
+  const draw = (count, rain) => {
+    const r = recap(all, end, count), empty = !r.received && !r.paid && !r.spent && !r.saved;
+    const [title, cents] = r.saved > 0 ? ['You saved', r.saved] : r.paid > 0 ? ['You paid in bills', r.paid] : ['You received', r.received];
+    const big = h('p', { class: 'big num' }, money(cents)), top = Math.max(1, ...r.months.map(m => m.saved));
+    const said = h('p', { class: 'muted', role: 'status' }, r.best ? `Best month: ${monthName(r.best)}, ${money(r.months.find(m => m.month === r.best).saved)}.` : '');
+    const stat = (name, label, value, note, tone = '') => h('div', { class: 'stat' }, iconTile(name, tone), h('span', { class: 'muted' }, label), h('strong', { class: 'num' }, value), note && h('small', {}, note));
+    const left = r.received - r.paid - r.spent - r.saved;
+    const wins = [r.finished.length > 0 && ['check', `Fully paid: ${r.finished.join(', ')}.`], r.onTime > 0 && ['calendar', `${plural(r.onTime, 'bill')} paid on time.`],
+      r.top && [categoryIcon(r.top.name), `Most of your spending was ${r.top.name}: ${money(r.top.cents)}.`]].filter(Boolean);
+    const bits = rain && !calm() && h('div', { class: 'rain', 'aria-hidden': 'true' }, Array.from({ length: 24 }, (_, i) => {
+      const bit = h('i');
+      bit.style.cssText = `left: ${(i * 37 + 5) % 100}%; animation-delay: ${(i * 7 % 10) * .09}s; animation-duration: ${1.8 + i % 4 * .3}s; background: var(--${['savings', 'free', 'bills', 'spent'][i % 4]}); --turn: ${i % 2 ? 1 : -1}turn; --drift: ${(i * 13 % 9 - 4) * 8}px;`;
+      return bit;
+    }));
+    box.replaceChildren(...[
+      h('h2', { id: 'dialog-title' }, count === 12 ? 'Your last year' : `Your last ${count} months`),
+      h('fieldset', { class: 'segments slim four' }, h('legend', { class: 'hide' }, 'How far back'), [3, 6, 9, 12].map(n => h('label', {}, h('input', { type: 'radio', name: 'span', value: n, checked: n === count, onchange: () => { draw(n); box.querySelector('input:checked').focus(); } }), n === 12 ? '1 year' : `${n} months`))),
+      h('section', { class: 'hero fine' }, bits, h('div', {}, h('p', { class: 'muted' }, `${shortMonthYear(r.months[0].month)} to ${shortMonthYear(end)}${end === now ? ', so far' : ''}`), h('h2', {}, title), big), h('p', {}, praise(r, count, money))),
+      !empty && h('div', { class: 'stats' }, stat('arrow-down-left', 'Received', money(r.received), '', 'good'), stat('receipt-text', 'Bills paid', money(r.paid), r.bills ? plural(r.bills, 'bill') : ''), stat('shopping-bag', 'Spent', money(r.spent)),
+        stat('wallet', left < 0 ? 'Used from before' : 'Left over', money(Math.abs(left)))),
+      r.best && h('section', { class: 'col tight' }, h('h2', {}, 'Saved each month'), h('div', { class: 'bars' }, r.months.map(m => {
+        const bar = h('span', { class: m.month === r.best ? 'best' : '' }), name = `${monthName(m.month)}: ${money(Math.abs(m.saved))} ${m.saved < 0 ? 'taken out' : 'saved'}`;
+        bar.style.height = `${Math.max(0, m.saved) / top * 100}%`;
+        const show = () => { said.textContent = `${name}.`; };
+        return h('button', { type: 'button', 'aria-label': name, onclick: show, onmouseenter: show, onfocus: show }, h('span', { class: 'track' }, bar), new Date(m.month + '-01T00:00').toLocaleDateString(undefined, { month: count > 6 ? 'narrow' : 'short' }));
+      })), said),
+      wins.length > 0 && h('ul', { class: 'wins' }, wins.map(([name, text]) => h('li', {}, icon(name), h('span', {}, text)))),
+      h('button', { class: 'main', onclick: () => dialog.close() }, 'Done')].filter(Boolean));
+  };
+  draw(first, party);
+  dialog.replaceChildren(box);
+  dialog.showModal();
+  dialog.scrollTop = 0;
 }
 function planItem(p) {
   const bill = byId(p.billId);

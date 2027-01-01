@@ -257,6 +257,16 @@ export function recap(records, end, count) {
     before: first && first <= earlier ? Array.from({ length: count }, (_, i) => savedIn(addMonths(earlier, i))).reduce((a, b) => a + b, 0) : null
   };
 }
+/** One kind, true sentence about a recap. */
+export function praise(r, count, money) {
+  if (!r.received && !r.paid && !r.spent && !r.saved) return 'Nothing here yet. Your recap fills up as you log income, bills and savings.';
+  const part = r.received > 0 ? Math.floor(r.saved * 100 / r.received) : 0;
+  if (r.saved > 0 && r.before !== null && r.saved > r.before) return `That’s ${money(r.saved - r.before)} more than the ${count === 12 ? 'year' : `${count} months`} before. Great job!`;
+  if (r.saved > 0 && part > 0 && part <= 100) return `You kept ${part}% of everything you received. Great job!`;
+  if (r.saved > 0) return 'Every bit you save counts. Keep it up!';
+  if (r.bills > 0) return `You paid ${r.bills} ${r.bills === 1 ? 'bill' : 'bills'}. That takes discipline. Well done!`;
+  return 'You kept track of your money. That’s how it starts. Keep going!';
+}
 /** The recap that is ready this month: after every 3 months of using the planner, for 3, 6, 9 or 12 months. `next` is the month the following one is ready. */
 export function recapReady(records, now) {
   const first = usedMonths(records).at(-1), month = monthOf(now);

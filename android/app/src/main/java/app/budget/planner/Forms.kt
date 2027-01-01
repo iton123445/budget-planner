@@ -55,6 +55,8 @@ sealed interface Form {
     data class Saving(val sign: Int) : Form
     data object Plan : Form
     data object Arrange : Form
+    /** [party]: it was just earned, so pieces rain down. */
+    data class Recap(val end: String, val count: Int, val party: Boolean) : Form
     data class Category(val existing: String? = null) : Form
 }
 const val BAD_AMOUNT = "Enter an amount above zero, like 1,500 or 99.50."
@@ -393,6 +395,7 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
                 IconPicker(icon) { icon = it }
             }
         }
+        is Form.Recap -> RecapSheet(form, records, money, close)
         Form.Arrange -> {
             var order by rememberSaveable { mutableStateOf(categories(records)) }
             Sheet("Arrange categories", close, {
