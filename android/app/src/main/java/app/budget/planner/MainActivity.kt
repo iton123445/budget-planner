@@ -633,7 +633,8 @@ private fun LazyListScope.home(records: List<Record>, month: String, money: Mone
         var category by rememberSaveable { mutableStateOf(categories(records).first()) }
         var bad by remember { mutableStateOf(false) }
         val names = categories(records)
-        var known by remember { mutableStateOf(names) }
+        // Saved, because the keyboard can push this off the screen while a category is being added.
+        var known by rememberSaveable { mutableStateOf(names) }
         // Picks a category that was just added, and lets go of one that was removed.
         LaunchedEffect(names) {
             val added = names - known.toSet()

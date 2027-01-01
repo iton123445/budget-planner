@@ -102,6 +102,9 @@ class PlannerTest {
         app.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("amount"))
         app.onNodeWithTag("amount").performTextInput("5")
         app.onNodeWithText("Add").performClick()
+        app.waitUntil(30_000) { Store.state.value.records.values.any { it.type == "expense" && it.cents == 500L } }
+        val spentOn = Store.state.value.records.values.first { it.type == "expense" && it.cents == 500L }.str("category")
+        assertTrue("Logged under $spentOn", spentOn == "Pets")
         waitFor(hasText("spent on Pets", substring = true))
         picture("category")
         gone("spent on Pets")
