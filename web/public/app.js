@@ -1,7 +1,7 @@
 import * as store from './store.js';
 import { makeBackup, readBackup } from './backup.js';
 import icons from './icons.js';
-import { summary, incomeFor, dueIncome, salaryFor, upcomingBills, billsFor, plans, cheer, usedMonths, clearing, REMIND, leftoverPrompt, parseCents, live, today, monthOf, addMonths, lastDay, daysBetween } from './calc.js';
+import { summary, incomeFor, dueIncome, salaryFor, upcomingBills, savingDue, billsFor, plans, cheer, usedMonths, clearing, REMIND, leftoverPrompt, parseCents, live, today, monthOf, addMonths, lastDay, daysBetween } from './calc.js';
 
 const root = document.getElementById('app'), dialog = document.getElementById('dialog');
 const CATEGORY_ICONS = { Food: 'utensils', Transport: 'bus', Shopping: 'shopping-bag', Health: 'heart-pulse', Fun: 'party-popper', Family: 'users', Other: 'ellipsis' };
@@ -54,7 +54,7 @@ function dueText(d) {
   const part = !d.of ? '' : d.part === d.of ? ', last payment' : `, payment ${d.part} of ${d.of}`;
   if (d.paidOn) return `Paid ${dayName(d.paidOn)}${part}`;
   const n = daysBetween(today(), d.due);
-  return (n < 0 ? `Overdue by ${plural(-n, 'day')}` : n === 0 ? 'Due today' : n === 1 ? 'Due tomorrow' : n <= 14 ? `Due in ${n} days` : `Due ${dayName(d.due)}`) + part;
+  return 'Unpaid, ' + (n < 0 ? `overdue by ${plural(-n, 'day')}` : n === 0 ? 'due today' : n === 1 ? 'due tomorrow' : n <= 14 ? `due in ${n} days` : `due ${dayName(d.due)}`) + part;
 }
 const dateFor = () => month === monthOf(today()) ? today() : `${month}-01`;
 
@@ -156,34 +156,40 @@ const WEEK = [1, 2, 3, 4, 5, 6, 0];
 const joined = list => new Intl.ListFormat(undefined, { type: 'conjunction' }).format(list);
 function scheduleText(p) {
   if (p.unit === 'month') return `Every month on day ${joined([...p.days].sort((a, b) => a - b).map(String))}`;
+  if (p.interval === 1 && p.days.length === 7) return 'Every day';
   return `${p.interval === 1 ? 'Every' : `Every ${p.interval} weeks on`} ${joined(WEEK.filter(d => p.days.includes(d)).map(d => weekday(d)))}`;
 }
-function paydayForm(r) {
-  const d = r?.data || { name: 'Salary', cents: 0, notify: true, unit: 'week', interval: 1, days: [5], from: today() };
+/** Weekdays or dates of the month to tick. Call draw to switch between them. */
+function dayPicker(unit, chosen) {
   const chip = (value, text, on) => h('label', { class: 'chip' }, h('input', { type: 'checkbox', name: 'day', value, checked: on }), text);
-  const days = h('fieldset', { class: 'chips' });
+  const box = h('fieldset', { class: 'chips' });
   const draw = (unit, chosen) => {
-    days.className = unit === 'month' ? 'chips dates' : 'chips';
-    days.replaceChildren(h('legend', {}, unit === 'month' ? 'On these dates' : 'On these days'),
+    box.className = unit === 'month' ? 'chips dates' : 'chips';
+    box.replaceChildren(h('legend', {}, unit === 'month' ? 'On these dates' : 'On these days'),
       ...(unit === 'month' ? Array.from({ length: 31 }, (_, i) => chip(i + 1, String(i + 1), chosen.includes(i + 1))) : WEEK.map(n => chip(n, weekday(n, 'short'), chosen.includes(n)))),
       ...(unit === 'month' ? [h('p', { class: 'muted' }, 'In shorter months, 29 to 31 means the last day.')] : []));
   };
-  draw(d.unit, d.days);
+  draw(unit, chosen);
+  return { box, draw, chosen: () => [...box.querySelectorAll(':checked')].map(x => Number(x.value)) };
+}
+const sameDays = (a, b) => [a, b].map(p => JSON.stringify([p.unit, p.interval, [...p.days].sort()])).reduce((x, y) => x === y);
+function paydayForm(r) {
+  const d = r?.data || { name: 'Salary', cents: 0, notify: true, unit: 'week', interval: 1, days: [5], from: today() };
+  const days = dayPicker(d.unit, d.days);
   const now = d.unit === 'month' ? 'month' : String(d.interval);
-  const repeat = h('select', { name: 'repeat', onchange: e => draw(e.target.value === 'month' ? 'month' : 'week', e.target.value === 'month' ? [15, 30] : [5]) },
+  const repeat = h('select', { name: 'repeat', onchange: e => days.draw(e.target.value === 'month' ? 'month' : 'week', e.target.value === 'month' ? [15, 30] : [5]) },
     [['1', 'Every week'], ['2', 'Every 2 weeks'], ['3', 'Every 3 weeks'], ['4', 'Every 4 weeks'], ['month', 'Every month']].map(([value, text]) => h('option', { value, selected: value === now }, text)));
   openForm(r ? 'Edit salary days' : 'Add salary days', [
     field('Name', 'name', { value: d.name, required: true, maxLength: 80 }), amount('Amount each time', 'cents', d.cents),
-    h('label', {}, 'Repeats', repeat), days, field('Starting from', 'from', { type: 'date', value: d.from, required: true }),
+    h('label', {}, 'Repeats', repeat), days.box, field('Starting from', 'from', { type: 'date', value: d.from, required: true }),
     field('Notify me on my phone', 'notify', { type: 'checkbox', checked: d.notify })
-  ], (v, form) => {
+  ], v => {
     const cents = parseCents(v.cents); if (!cents) return BAD_AMOUNT;
-    const chosen = [...form.querySelectorAll('[name=day]:checked')].map(x => Number(x.value));
+    const chosen = days.chosen();
     if (!chosen.length) return 'Choose at least one day.';
     const next = { name: v.name.trim() || 'Salary', cents, notify: !!v.notify, unit: v.repeat === 'month' ? 'month' : 'week', interval: Number(v.repeat) || 1, days: chosen, from: v.from };
     // A changed schedule applies from today, so it doesn't invent paydays in the past.
-    const plan = p => JSON.stringify([p.unit, p.interval, [...p.days].sort()]);
-    if (r && plan(d) !== plan(next) && next.from === d.from && next.from < today()) next.from = today();
+    if (r && !sameDays(d, next) && next.from === d.from && next.from < today()) next.from = today();
     save('payday', next, r?.id, `${next.name} days ${r ? 'updated' : 'added'}: ${scheduleText(next)}.`, 'wallet');
   }, r && (() => removeWithUndo(r, `Deleted ${r.data.name}. Salary you received stays.`)));
 }
@@ -245,13 +251,30 @@ function savingForm(sign) {
   }, null, sign > 0 ? 'Move to savings' : 'Take out');
 }
 function planForm() {
-  const s = settings();
-  openForm('Savings plan', [amount('Save each month', 'plan', s.savingsPlan, false),
-    field('Saving for', 'goalName', { value: s.goalName, maxLength: 80, placeholder: 'Emergency fund' }), amount('Goal amount', 'goal', s.goalCents, false)], v => {
+  const s = settings(), old = s.savingsSchedule, daily = old?.unit === 'week' && old.interval === 1 && old.days.length === 7;
+  const now = !old ? 'any' : daily ? 'day' : old.unit === 'month' ? 'month' : String(old.interval);
+  const days = dayPicker(old?.unit || 'week', old && !daily ? old.days : [5]), name = h('span');
+  const notify = field('Remind me on my phone', 'notify', { type: 'checkbox', checked: old?.notify ?? true });
+  const show = v => { name.textContent = v === 'any' ? 'Save each month' : 'Save each time'; days.box.hidden = v === 'any' || v === 'day'; notify.hidden = v === 'any'; };
+  const often = h('select', { name: 'often', onchange: e => { const v = e.target.value; days.draw(v === 'month' ? 'month' : 'week', v === 'month' ? [15, 30] : [5]); show(v); } },
+    [['any', 'Any time in the month'], ['day', 'Every day'], ['1', 'Every week'], ['2', 'Every 2 weeks'], ['3', 'Every 3 weeks'], ['4', 'Every 4 weeks'], ['month', 'On dates each month']].map(([value, text]) => h('option', { value, selected: value === now }, text)));
+  show(now);
+  openForm('Savings plan', [h('label', {}, 'When to save', often), days.box,
+    h('label', {}, name, h('input', { name: 'plan', inputMode: 'decimal', autocomplete: 'off', value: plainAmount(s.savingsPlan) })), notify,
+    field('Saving for', 'goalName', { value: s.goalName, maxLength: 80, placeholder: 'Emergency fund' }), amount('Goal amount', 'goal', s.goalCents, false),
+    h('p', { class: 'muted' }, 'Home sets this money aside so you don’t spend it. It counts as saved only when you say so. To stop, clear the amount.')], v => {
     const read = t => t.trim() === '' || /^0+(\.0+)?$/.test(t.trim()) ? 0 : parseCents(t);
     const savingsPlan = read(v.plan), goalCents = read(v.goal);
     if (savingsPlan === null || goalCents === null) return BAD_AMOUNT;
-    save('settings', { ...s, savingsPlan, goalCents, goalName: v.goalName.trim() }, 'settings', 'Savings plan updated.', 'piggy-bank');
+    const { savingsSchedule, ...next } = { ...s, savingsPlan, goalCents, goalName: v.goalName.trim() };
+    if (v.often !== 'any' && savingsPlan) {
+      const chosen = v.often === 'day' ? [0, 1, 2, 3, 4, 5, 6] : days.chosen();
+      if (!chosen.length) return 'Choose at least one day.';
+      const schedule = { unit: v.often === 'month' ? 'month' : 'week', interval: Number(v.often) || 1, days: chosen, notify: !!v.notify };
+      // A new or changed schedule starts today, so nothing is missing from before.
+      next.savingsSchedule = { ...schedule, from: old && sameDays(old, schedule) ? old.from : today() };
+    }
+    save('settings', next, 'settings', 'Savings plan updated.', 'piggy-bank');
   });
 }
 /** What to say after paying: how much of a plan is left, or that the month is done. */
@@ -286,6 +309,7 @@ const inOut = cents => amountText(signed(cents), cents > 0 ? 'good' : 'warn');
 // A just-saved entry flashes once so it's easy to spot.
 const flash = (li, r) => { if (r && Date.now() - r.updatedAt < 500) li.classList.add('new'); return li; };
 const totalOf = dues => dues.length > 0 && `${money(dues.reduce((t, d) => t + d.cents, 0))} in total for ${plural(dues.length, 'bill')}.`;
+const unpaidOf = dues => dues.length > 0 && `${money(dues.reduce((t, d) => t + d.cents, 0))} unpaid for ${plural(dues.length, 'bill')}.`;
 function section(title, items, empty, action, note) {
   return h('section', {}, h('div', { class: 'row' }, h('h2', {}, title), action), note && h('p', { class: 'total' }, note),
     items.length ? h('ul', { class: 'list' }, items) : h('p', { class: 'empty' }, empty));
@@ -327,6 +351,7 @@ function Home(all) {
     toast(`${money(prompt.cents)} ${saving ? 'moved to savings' : 'carried over to this month'}.`, () => [id, moved].map(byId).filter(Boolean).forEach(store.remove), saving ? 'piggy-bank' : 'check');
   };
   const waiting = current ? dueIncome(all, today()).reverse() : [];
+  const putAside = current && savingDue(all, today());
   const line = current && cheer(all, today(), money);
   const quick = h('form', { class: 'quick', onsubmit: e => {
     e.preventDefault();
@@ -345,9 +370,10 @@ function Home(all) {
   const saved = s.saved + s.reserve, max = Math.max(1, s.received + s.carried);
   const mood = s.free < 0 ? 'short' : s.free < max * .15 ? 'low' : 'fine';
   const point = cls => () => root.querySelectorAll('.split span').forEach(p => p.classList.toggle('dim', !!cls && !p.classList.contains(cls)));
-  const legend = (cls, name, v, to) => h(to ? 'button' : 'div', { class: 'key', onmouseenter: point(cls), onmouseleave: point(), onfocus: point(cls), onblur: point(),
-    ...(to && { onclick: () => go(to, true), 'aria-label': `${name} ${money(v)}. Open ${to}` }) },
-  h('span', { class: 'name' }, h('span', { class: `dot ${cls}` }), name), h('span', { class: 'num' }, money(v)));
+  const legend = (cls, name, v, to, note) => h(to ? 'button' : 'div', { class: 'key', onmouseenter: point(cls), onmouseleave: point(), onfocus: point(cls), onblur: point(),
+    ...(to && { onclick: () => go(to, true), 'aria-label': `${name} ${money(v)}. ${note ? note + '. ' : ''}Open ${to}` }) },
+  h('span', { class: 'name' }, h('span', { class: `dot ${cls}` }), name), h('span', { class: 'num' }, money(v)), note && h('small', {}, note));
+  const toSave = s.reserve ? `${money(s.reserve)} not saved yet` : s.saved > 0 ? 'Saved' : '';
   const big = h('p', { class: 'big num' });
   countTo(big, s.free);
   return [h('div', { class: 'col' },
@@ -360,17 +386,25 @@ function Home(all) {
         h('button', { class: 'plain', 'aria-label': `Change ${r.data.name}`, onclick: () => incomeForm(r) }, 'Change'),
         h('button', { class: 'main', 'aria-label': `Received ${r.data.name}`, onclick: () => receive(r) }, 'Received'))),
       waiting.length > 2 && h('button', { onclick: () => go('Money', true) }, `See all ${waiting.length}`)),
+    putAside && h('section', { class: 'notice payday' }, h('h2', {}, 'Time to save'),
+      h('p', {}, h('strong', {}, money(putAside.cents)), putAside.skip.length > 1 ? ` for ${putAside.skip.length} saving days, up to ${dayName(putAside.date)}.` : ` for ${dayName(putAside.date)}.`),
+      h('div', { class: 'buttons' }, h('button', { class: 'main', onclick: () => save('saving', { cents: putAside.cents, date: today(), leftover: false }, undefined, `${money(putAside.cents)} saved. Keep it up!`, 'piggy-bank') }, 'I saved it'),
+        h('button', { onclick: () => {
+          const ids = putAside.skip.map(d => `saveskip:${d}`);
+          ids.forEach(id => store.put('rollover', { choice: 'skip' }, id));
+          toast('Skipped. Nothing was saved.', () => ids.map(byId).filter(Boolean).forEach(store.remove), 'piggy-bank', 'info');
+        } }, 'Skip'))),
     h('section', { class: `hero ${mood}` },
       h('div', {}, h('h2', {}, s.free < 0 ? 'Short by' : mood === 'low' && s.received + s.carried > 0 ? 'Free to spend, running low' : 'Free to spend'),
         big,
         h('p', { class: 'muted' }, s.free < 0 ? 'Your bills, savings and spending add up to more than you’ve received.'
           : `Out of ${money(s.received)} received${s.carried ? ` and ${money(s.carried)} carried over` : ''}.`)),
       splitBar([['bills', 'Bills', s.bills], ['savings', 'Savings', Math.max(0, saved)], ['spent', 'Spent', s.spent], ['left', 'Free', Math.max(0, s.free)]]),
-      h('div', { class: 'legend' }, legend('bills', 'Bills', s.bills, 'Bills'), legend('savings', 'Savings', saved, 'Savings'), legend('spent', 'Spent', s.spent, 'Money'), legend('left', 'Free', Math.max(0, s.free))),
+      h('div', { class: 'legend' }, legend('bills', 'Bills', s.bills, 'Bills', s.unpaid ? `${money(s.unpaid)} unpaid` : s.bills ? 'All paid' : ''), legend('savings', 'Savings', saved, 'Savings', toSave), legend('spent', 'Spent', s.spent, 'Money'), legend('left', 'Free', Math.max(0, s.free))),
       s.expected > 0 && h('p', { class: 'muted' }, `${money(s.expected)} more is expected this month. It isn’t counted yet.`)),
     line && h('p', { class: 'cheer' }, icon('party-popper'), h('span', {}, line)),
     quick),
-  h('div', { class: 'col' }, section('Bills to pay', coming.map(billItem), 'Nothing left to pay this month.', addButton('Add bill', () => billForm()), totalOf(coming)),
+  h('div', { class: 'col' }, section('Bills to pay', coming.map(billItem), 'Nothing left to pay this month.', addButton('Add bill', () => billForm()), unpaidOf(coming)),
     later.length > 0 && h('button', { class: 'later', onclick: () => go('Bills', true) }, h('span', {}, h('strong', {}, 'Coming up later'), h('small', {}, totalOf(later))), icon('chevron-right')))];
 }
 function planItem(p) {
@@ -384,8 +418,7 @@ function planItem(p) {
 function Bills(all) {
   const running = plans(all).filter(p => p.left || monthOf(p.finishedOn) === monthOf(today()));
   const list = billsFor(all, month), s = summary(all, month);
-  return [section('Bills', list.map(billItem), 'No bills this month. Add rent, internet or anything with a due date.', addButton('Add bill', () => billForm())),
-    list.length > 0 && h('p', { class: 'muted' }, `${money(s.unpaid)} still to pay out of ${money(s.bills)}.`),
+  return [section('Bills', list.map(billItem), 'No bills this month. Add rent, internet or anything with a due date.', addButton('Add bill', () => billForm()), list.length > 0 && `${money(s.unpaid)} unpaid, ${money(s.bills - s.unpaid)} paid.`),
     running.length > 0 && section('Payment plans', running.map(planItem)),
     month === monthOf(today()) && upcomingBills(all, month).length > 0 && section('Coming up', upcomingBills(all, month).map(billItem), '', null, totalOf(upcomingBills(all, month)))];
 }
@@ -424,14 +457,15 @@ function goalBar(part) {
   return h('div', { class: 'goal', 'aria-hidden': 'true' }, fill);
 }
 function Savings(all) {
-  const s = settings(), total = summary(all, month).savingsTotal;
+  const s = settings(), now = summary(all, month), total = now.savingsTotal;
   const list = live(all, 'saving').sort((a, b) => b.data.date.localeCompare(a.data.date));
   return [
     h('section', { class: 'hero' }, h('div', { class: 'row' }, h('h2', {}, 'Saved so far'), h('button', { class: 'plain', onclick: planForm }, 'Edit plan')),
       h('p', { class: 'big num' }, money(total)),
       s.goalCents > 0 && goalBar(total / s.goalCents),
       h('p', { class: 'muted' }, s.goalCents > 0 ? `${Math.max(0, Math.floor(total / s.goalCents * 100))}% of ${money(s.goalCents)}${s.goalName ? ` for ${s.goalName}` : ''}.` : 'Set a goal to see your progress.',
-        s.savingsPlan > 0 ? ` You plan to save ${money(s.savingsPlan)} each month.` : ''),
+        s.savingsPlan > 0 ? ` You plan to save ${money(s.savingsPlan)} ${s.savingsSchedule ? scheduleText(s.savingsSchedule).replace('Every', 'every') : 'each month'}.` : ''),
+      s.savingsPlan > 0 && h('p', { class: 'total' }, `${monthName(month)}: ${money(Math.max(0, now.saved))} saved, ${money(now.reserve)} not saved yet.`),
       h('div', { class: 'buttons' }, h('button', { class: 'main', onclick: () => savingForm(1) }, 'Move to savings'), h('button', { onclick: () => savingForm(-1), disabled: total <= 0 }, 'Take from savings'))),
     section('History', list.map(r => flash(item(iconTile('piggy-bank', r.data.cents > 0 ? 'good' : ''), r.data.cents < 0 ? 'Taken out' : r.data.leftover ? 'Month’s leftover' : 'Saved', `${dayName(r.data.date)}`,
       [inOut(r.data.cents), h('button', { class: 'plain danger', 'aria-label': `Delete entry of ${money(r.data.cents)}`, onclick: () => removeWithUndo(r, 'Savings entry deleted.') }, 'Delete')]), r)), 'Nothing saved yet.')
@@ -570,6 +604,8 @@ function Settings() {
       onchange: e => save('settings', { ...s, remind: e.target.checked ? [...s.remind, n].sort((a, b) => b - a) : s.remind.filter(x => x !== n) }, 'settings', e.target.checked ? `Reminder on: ${text.toLowerCase()}.` : `Reminder off: ${text.toLowerCase()}.`, 'receipt-text', 'info') }), text)))),
   h('section', { class: 'col' }, h('h2', {}, 'General'),
     field('Currency', 'currency', { value: s.currency, onchange: e => save('settings', { ...s, currency: e.target.value }, 'settings', `Amounts now show in ${e.target.value}.`, 'wallet') }, currencies()),
+    h('label', {}, 'Light or dark on this device', h('select', { onchange: e => { localStorage.setItem('budget-theme', e.target.value); applyTheme(); toast({ light: 'Light mode is on.', dark: 'Dark mode is on.', device: 'Colors now follow your device.' }[e.target.value], null, 'settings', 'info'); } },
+      [['device', 'Same as my device'], ['light', 'Light'], ['dark', 'Dark']].map(([value, text]) => h('option', { value, selected: value === (localStorage.getItem('budget-theme') || 'device') }, text)))),
     h('label', {}, 'Animations on this device', h('select', { onchange: e => { localStorage.setItem('budget-motion', e.target.value); applyMotion(); toast({ on: 'Animations are on.', off: 'Animations are off.', device: 'Animations now follow your device.' }[e.target.value], null, 'settings', 'info'); } },
       [['device', 'Same as my device'], ['on', 'On'], ['off', 'Off']].map(([value, text]) => h('option', { value, selected: value === motion() }, text)))),
     h('p', { class: 'muted' }, 'This planner only tracks money. It never connects to your bank.'),

@@ -174,5 +174,38 @@ class PlannerTest {
         println("Save button heights: ${seen.distinct()}")
         assertTrue("Save moved: ${seen.distinct()}", seen.max() - seen.min() <= 2)
     }
+    /** Saving every day: set it up, be reminded, save it. Then dark mode. */
+    @Test fun test4SaveEveryDay() {
+        waitFor(hasTestTag("big"))
+        openTab("Savings")
+        app.onNodeWithText("Edit plan").performClick()
+        app.onNodeWithText("Every week").performScrollTo().performClick()
+        picture("saving-plan")
+        app.onNodeWithText("Every day").performScrollTo().performClick()
+        app.onNode(hasText("Save each time") and hasSetTextAction()).performScrollTo().performTextReplacement("20")
+        app.onNodeWithText("Save").performScrollTo().performClick()
+        waitFor(hasText("20.00 every day", substring = true))
+        gone("Savings plan updated")
+        WorkManager.getInstance(tools.targetContext).enqueue(OneTimeWorkRequestBuilder<ReminderWorker>().build())
+        val shade = tools.targetContext.getSystemService(NotificationManager::class.java)
+        app.waitUntil(30_000) { shade.activeNotifications.any { it.notification.extras.getString("android.title") == "Time to save" } }
+        openTab("Home")
+        waitFor(hasText("Time to save"))
+        picture("time-to-save")
+        app.onNodeWithText("I saved it").performClick()
+        waitFor(hasText("saved. Keep it up!", substring = true))
+        app.onAllNodesWithText("Time to save").assertCountEquals(0)
+        openTab("Settings")
+        app.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Dark"))
+        app.onNodeWithText("Dark").performClick()
+        waitFor(hasText("Dark mode is on."))
+        picture("dark-settings")
+        openTab("Bills")
+        picture("dark-bills")
+        openTab("Home")
+        app.onNode(hasScrollToNodeAction()).performScrollToIndex(0)
+        picture("dark-home")
+        app.waitUntil(30_000) { Store.state.value.pending.isEmpty() }
+    }
     private fun openTab(name: String) { app.onNode(hasText(name) and hasClickAction() and isSelectable()).performClick(); app.waitForIdle() }
 }

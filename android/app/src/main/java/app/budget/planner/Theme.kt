@@ -1,7 +1,12 @@
 package app.budget.planner
 
 import android.icu.text.NumberFormat
+import android.content.Context
 import android.icu.util.Currency
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.LocalActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -39,9 +44,24 @@ private val Jakarta = FontFamily(listOf(400, 500, 600, 700, 800).map {
 })
 private fun TextStyle.ours() = copy(fontFamily = Jakarta, fontFeatureSettings = "tnum")
 
+/** Light or dark, chosen for this phone only: "device", "light" or "dark". */
+object Look {
+    var theme by mutableStateOf("device")
+        private set
+    private fun saved(context: Context) = context.getSharedPreferences("look", Context.MODE_PRIVATE)
+    fun load(context: Context) { theme = saved(context).getString("theme", null) ?: "device" }
+    fun choose(context: Context, value: String) { theme = value; saved(context).edit().putString("theme", value).apply() }
+}
+
 @Composable
 fun BudgetTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
+    val dark = when (Look.theme) { "light" -> false; "dark" -> true; else -> isSystemInDarkTheme() }
+    val activity = LocalActivity.current as? ComponentActivity
+    // Keeps the clock and battery readable on the chosen background.
+    LaunchedEffect(dark) {
+        val bars = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT) { dark }
+        activity?.enableEdgeToEdge(bars, bars)
+    }
     val p = if (dark) Dark else Light
     val base = if (dark) darkColorScheme() else lightColorScheme()
     val colors = base.copy(
@@ -75,10 +95,10 @@ fun dueText(d: Due): String {
     if (d.paidOn != null) return "Paid ${dayName(d.paidOn)}$part"
     val n = daysBetween(today(), d.due!!)
     return when {
-        n < 0 -> "Overdue by ${plural(-n, "day")}"
-        n == 0 -> "Due today"
-        n == 1 -> "Due tomorrow"
-        n <= 14 -> "Due in $n days"
-        else -> "Due ${dayName(d.due)}"
+        n < 0 -> "Unpaid, overdue by ${plural(-n, "day")}"
+        n == 0 -> "Unpaid, due today"
+        n == 1 -> "Unpaid, due tomorrow"
+        n <= 14 -> "Unpaid, due in $n days"
+        else -> "Unpaid, due ${dayName(d.due)}"
     } + part
 }

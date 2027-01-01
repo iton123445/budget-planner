@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { summary, reminders, leftoverPrompt, parseCents, paydayReminders, dueIncome, salaryFor, upcomingBills, plans, cheer, clearing } from '../public/calc.js';
+import { summary, reminders, leftoverPrompt, parseCents, paydayReminders, dueIncome, salaryFor, upcomingBills, plans, cheer, clearing, savingDue } from '../public/calc.js';
 
 const cases = JSON.parse(readFileSync(new URL('../../shared/cases.json', import.meta.url)));
 for (const c of cases) test(c.name, () => {
@@ -10,6 +10,7 @@ for (const c of cases) test(c.name, () => {
   assert.deepEqual(leftoverPrompt(c.records, c.today), c.prompt);
   if (c.upcoming) assert.deepEqual(upcomingBills(c.records, c.month).map(d => d.due), c.upcoming);
   assert.equal(cheer(c.records, c.today, String), c.cheer);
+  assert.deepEqual(savingDue(c.records, c.today), c.saving ?? null);
   if (c.plans) assert.deepEqual(plans(c.records).map(({ name, paid, of, left, cents, last }) => ({ name, paid, of, left, cents, last })), c.plans);
   if (c.clear) {
     const changed = clearing(c.records, c.clear.period, c.today, null), ids = f => changed.filter(f).map(r => r.id).sort();

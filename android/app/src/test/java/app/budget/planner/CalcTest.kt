@@ -10,7 +10,7 @@ class CalcTest {
     private fun JsonObject.text(key: String) = getValue(key).jsonPrimitive.content
 
     @Test fun sharedCases() {
-        assertTrue(cases.size >= 15)
+        assertTrue(cases.size >= 17)
         for (c in cases) {
             val name = c.text("name")
             val records = c.getValue("records").jsonArray.map { Json.decodeFromJsonElement<Record>(it) }
@@ -23,6 +23,7 @@ class CalcTest {
             assertEquals(name, (c["prompt"] as? JsonObject)?.let { Leftover(it.text("month"), it.getValue("cents").jsonPrimitive.long) }, leftoverPrompt(records, now))
             c["upcoming"]?.let { list -> assertEquals(name, list.jsonArray.map { it.jsonPrimitive.content }, upcomingBills(records, c.text("month")).map { it.due }) }
             assertEquals(name, c.getValue("cheer").jsonPrimitive.contentOrNull, cheer(records, now) { "$it" })
+            assertEquals(name, (c["saving"] as? JsonObject)?.let { d -> SavingDue(d.getValue("cents").jsonPrimitive.long, d.text("date"), d.getValue("skip").jsonArray.map { it.jsonPrimitive.content }) }, savingDue(records, now))
             c["plans"]?.let { list -> assertEquals(name, list.jsonArray.map { it.jsonObject }.map { p -> listOf(p.text("name"), p.text("paid"), p.text("of"), p.text("left"), p.text("cents"), p.text("last")) },
                 plans(records).map { listOf(it.name, "${it.paid}", "${it.of}", "${it.left}", "${it.cents}", it.last) }) }
             c["clear"]?.jsonObject?.let { want ->

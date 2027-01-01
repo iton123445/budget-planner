@@ -63,6 +63,7 @@ import kotlin.math.sin
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Look.load(this)
         enableEdgeToEdge()
         setContent { BudgetTheme { Surface(Modifier.fillMaxSize()) { Root() } } }
     }
@@ -254,6 +255,13 @@ class Actions(val open: (Form) -> Unit, val go: (String) -> Unit, private val mo
         Store.put("rollover", "rollover:$month", data = buildJsonObject { put("choice", if (save) "save" else "carry") })
         say("${money(cents)} ${if (save) "moved to savings" else "carried over to this month"}.", if (save) R.drawable.ic_piggy_bank else R.drawable.ic_check) { removeId("rollover:$month"); removeId(moved) }
     }
+    fun putAside(due: SavingDue, money: Money) = save("saving", null, "${money(due.cents)} saved. Keep it up!", R.drawable.ic_piggy_bank,
+        buildJsonObject { put("cents", due.cents); put("date", today()); put("leftover", false) })
+    fun skipSaving(due: SavingDue) {
+        val ids = due.skip.map { "saveskip:$it" }
+        ids.forEach { Store.put("rollover", it, data = buildJsonObject { put("choice", "skip") }) }
+        say("Skipped. Nothing was saved.", R.drawable.ic_piggy_bank, Tone.INFO) { ids.forEach(::removeId) }
+    }
     fun togglePaid(d: Due, money: Money) {
         val id = d.paymentId ?: "${d.billId}:${d.month}"
         if (d.paidOn != null) {
@@ -385,7 +393,7 @@ private fun Planner(state: State, status: SyncStatus, greet: Boolean, greeted: (
                         "Home" -> home(records, m, money, actions)
                         "Bills" -> bills(records, m, money, actions)
                         "Money" -> moneyScreen(records, m, money, actions)
-                        "Savings" -> savings(records, money, actions)
+                        "Savings" -> savings(records, m, money, actions)
                         else -> settings(records, state.pending.size, state.user, money, actions) { scope.launch { Store.logout() }; android.widget.Toast.makeText(context, "You\u2019re logged out.", android.widget.Toast.LENGTH_SHORT).show() }
                     }
                 }
@@ -442,7 +450,7 @@ private fun Title(text: String, action: String? = null, onAction: () -> Unit = {
 
 private fun totalOf(dues: List<Due>, money: Money) = "${money(dues.sumOf { it.cents })} in total for ${plural(dues.size, "bill")}."
 @Composable
-private fun Total(dues: List<Due>, money: Money) = Text(totalOf(dues, money), Modifier.padding(bottom = 4.dp), fontWeight = FontWeight.SemiBold)
+private fun Total(text: String) = Text(text, Modifier.padding(bottom = 4.dp), fontWeight = FontWeight.SemiBold)
 
 @Composable
 private fun Empty(text: String) = Text(text, Modifier.padding(vertical = 8.dp), color = LocalPalette.current.muted)
@@ -572,6 +580,18 @@ private fun LazyListScope.home(records: List<Record>, month: String, money: Mone
             if (waiting.size > 2) TextButton({ actions.go("Money") }) { Text("See all ${waiting.size}") }
         }
     }
+    if (current) savingDue(records, today())?.let { due ->
+        item("put-aside") {
+            Column(Modifier.animateItem().padding(bottom = 16.dp).fillMaxWidth().background(LocalPalette.current.goodBg, RoundedCornerShape(20.dp)).padding(20.dp), Arrangement.spacedBy(8.dp)) {
+                Text("Time to save", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text("${money(due.cents)} for " + if (due.skip.size > 1) "${due.skip.size} saving days, up to ${dayName(due.date)}." else "${dayName(due.date)}.")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button({ actions.putAside(due, money) }) { Text("I saved it") }
+                    TextButton({ actions.skipSaving(due) }) { Text("Skip") }
+                }
+            }
+        }
+    }
     item("free") {
         val p = LocalPalette.current
         val low = s.free >= 0 && s.free < maxOf(1L, s.received + s.carried) * 0.15
@@ -587,13 +607,13 @@ private fun LazyListScope.home(records: List<Record>, month: String, money: Mone
             val bar = LocalPalette.current
             SplitBar(listOf(bar.bills to s.bills, bar.savings to saved, bar.spent to s.spent, bar.free to s.free))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Key(bar.bills, "Bills", money(s.bills)) { actions.go("Bills") }
-                    Key(bar.savings, "Savings", money(saved)) { actions.go("Savings") }
+                Row(Modifier.height(IntrinsicSize.Max), Arrangement.spacedBy(8.dp)) {
+                    Key(bar.bills, "Bills", money(s.bills), if (s.unpaid > 0) "${money(s.unpaid)} unpaid" else if (s.bills > 0) "All paid" else "") { actions.go("Bills") }
+                    Key(bar.savings, "Savings", money(saved), if (s.reserve > 0) "${money(s.reserve)} not saved yet" else if (s.saved > 0) "Saved" else "") { actions.go("Savings") }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Key(bar.spent, "Spent", money(s.spent)) { actions.go("Money") }
-                    Key(bar.free, "Free", money(maxOf(0, s.free)), null)
+                Row(Modifier.height(IntrinsicSize.Max), Arrangement.spacedBy(8.dp)) {
+                    Key(bar.spent, "Spent", money(s.spent), "") { actions.go("Money") }
+                    Key(bar.free, "Free", money(maxOf(0, s.free)), "", null)
                 }
             }
             if (s.expected > 0) Text("${money(s.expected)} more is expected this month. It isn\u2019t counted yet.")
@@ -641,7 +661,7 @@ private fun LazyListScope.home(records: List<Record>, month: String, money: Mone
     item("bills-title") { Title("Bills to pay", "Add bill") { actions.open(Form.Bill(null)) } }
     val coming = billsFor(records, month).filter { it.paidOn == null }
     if (coming.isEmpty()) item("no-bills") { Empty("Nothing left to pay this month.") }
-    else item("coming-total") { Total(coming, money) }
+    else item("coming-total") { Total("${money(coming.sumOf { it.cents })} unpaid for ${plural(coming.size, "bill")}.") }
     items(coming, { "${it.billId}:${it.month}" }) { BillEntry(it, records, money, actions, Modifier.animateItem()) }
     val later = if (current) upcomingBills(records, month) else emptyList()
     if (later.isNotEmpty()) item("later") {
@@ -657,14 +677,15 @@ private fun LazyListScope.home(records: List<Record>, month: String, money: Mone
 }
 
 @Composable
-private fun RowScope.Key(color: Color, name: String, amount: String, onClick: (() -> Unit)?) {
+private fun RowScope.Key(color: Color, name: String, amount: String, note: String, onClick: (() -> Unit)?) {
     val shape = RoundedCornerShape(14.dp)
-    Column(Modifier.weight(1f).clip(shape).background(LocalPalette.current.panel.copy(alpha = .75f)).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(12.dp, 10.dp)) {
+    Column(Modifier.weight(1f).fillMaxHeight().clip(shape).background(LocalPalette.current.panel.copy(alpha = .75f)).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(12.dp, 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(10.dp).background(color, RoundedCornerShape(3.dp)))
             Text(name, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium)
         }
         Text(amount, fontWeight = FontWeight.Bold, maxLines = 1)
+        if (note.isNotEmpty()) Text(note, fontSize = 14.sp, lineHeight = 19.sp)
     }
 }
 
@@ -700,14 +721,14 @@ private fun LazyListScope.bills(records: List<Record>, month: String, money: Mon
     val list = billsFor(records, month)
     val s = summary(records, month)
     item("title") { Title("Bills", "Add bill") { actions.open(Form.Bill(null)) } }
+    if (list.isNotEmpty()) item("total") { Total("${money(s.unpaid)} unpaid, ${money(s.bills - s.unpaid)} paid.") }
     if (list.isEmpty()) item("empty") { Empty("No bills this month. Add rent, internet or anything with a due date.") }
     items(list, { it.paymentId ?: "${it.billId}:${it.month}" }) { BillEntry(it, records, money, actions, Modifier.animateItem()) }
-    if (list.isNotEmpty()) item("total") { Empty("${money(s.unpaid)} still to pay out of ${money(s.bills)}.") }
     val running = plans(records).filter { it.left > 0 || monthOf(it.finishedOn!!) == monthOf(today()) }
     if (running.isNotEmpty()) item("plans-title") { Title("Payment plans") }
     items(running, { "plan-${it.billId}" }) { PlanEntry(it, records, money, actions, Modifier.animateItem()) }
     val next = if (month == monthOf(today())) upcomingBills(records, month) else emptyList()
-    if (next.isNotEmpty()) item("next-title") { Title("Coming up"); Total(next, money) }
+    if (next.isNotEmpty()) item("next-title") { Title("Coming up"); Total(totalOf(next, money)) }
     items(next, { "next-${it.billId}:${it.month}" }) { BillEntry(it, records, money, actions, Modifier.animateItem()) }
 }
 
@@ -774,7 +795,8 @@ private fun SalaryChart(records: List<Record>, month: String, money: Money, acti
     }
 }
 
-private fun LazyListScope.savings(records: List<Record>, money: Money, actions: Actions) {
+private fun LazyListScope.savings(records: List<Record>, month: String, money: Money, actions: Actions) {
+    val now = summary(records, month)
     val list = records.live("saving").sortedByDescending { it.date }
     val total = list.sumOf { it.cents }
     val s = settingsOf(records)
@@ -794,7 +816,8 @@ private fun LazyListScope.savings(records: List<Record>, money: Money, actions: 
                 LinearProgressIndicator({ part }, Modifier.fillMaxWidth().height(14.dp), color = p.savings, trackColor = p.panel, gapSize = 0.dp, drawStopIndicator = {})
             }
             Text((if (goal > 0) "${maxOf(0, total * 100 / goal)}% of ${money(goal)}${if (goalName.isEmpty()) "" else " for $goalName"}." else "Set a goal to see your progress.") +
-                if (plan > 0) " You plan to save ${money(plan)} each month." else "")
+                if (plan > 0) " You plan to save ${money(plan)} ${savingSchedule(records)?.let { scheduleText(it).replace("Every", "every") } ?: "each month"}." else "")
+            if (plan > 0) Text("${monthName(month)}: ${money(maxOf(0L, now.saved))} saved, ${money(now.reserve)} not saved yet.", fontWeight = FontWeight.SemiBold)
             Button({ actions.open(Form.Saving(1)) }, Modifier.fillMaxWidth()) { Text("Move to savings") }
             OutlinedButton({ actions.open(Form.Saving(-1)) }, Modifier.fillMaxWidth(), enabled = total > 0) { Text("Take from savings") }
         }
@@ -845,6 +868,15 @@ private fun LazyListScope.settings(records: List<Record>, pending: Int, user: Us
         var leaving by remember { mutableStateOf(false) }
         var clearing by remember { mutableStateOf(false) }
         Title("General")
+        val context = LocalContext.current
+        Text("Light or dark on this phone", Modifier.padding(bottom = 4.dp), fontWeight = FontWeight.SemiBold)
+        @OptIn(ExperimentalLayoutApi::class)
+        FlowRow(Modifier.padding(bottom = 8.dp), Arrangement.spacedBy(8.dp)) {
+            for ((key, label) in listOf("device" to "Same as my phone", "light" to "Light", "dark" to "Dark")) FilterChip(Look.theme == key, {
+                Look.choose(context, key)
+                actions.say(when (key) { "light" -> "Light mode is on."; "dark" -> "Dark mode is on."; else -> "Colors now follow your phone." }, R.drawable.ic_settings, Tone.INFO)
+            }, { Text(label) })
+        }
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton({ choosing = true }, Modifier.fillMaxWidth().height(52.dp)) { Text("Currency: ${money.code}") }
             Empty("This planner only tracks money. It never connects to your bank.")

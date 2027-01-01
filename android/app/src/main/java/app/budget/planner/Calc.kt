@@ -30,6 +30,7 @@ data class Summary(
     val free get() = leftover - reserve
 }
 data class Leftover(val month: String, val cents: Long)
+data class SavingDue(val cents: Long, val date: String, val skip: List<String>)
 data class Salary(val received: Long, val expected: Long, val count: Int)
 
 fun monthOf(date: String) = date.take(7)
@@ -95,7 +96,7 @@ fun billsFor(records: List<Record>, month: String): List<Due> {
     return (dues + others).sortedWith(compareBy({ it.paidOn != null }, { it.due ?: "" }))
 }
 
-/** Dates a salary schedule falls on. Weeks start on Monday and count from the schedule's first week. */
+/** Dates a salary or saving schedule falls on. Weeks start on Monday and count from the schedule's first week. */
 private fun paydayDates(p: Record, start: String, end: String): List<String> {
     val from = p.str("from")
     val first = maxOf(from, start)
@@ -153,6 +154,27 @@ fun upcomingBills(records: List<Record>, month: String): List<Due> {
     }.sortedBy { it.due }
 }
 
+/** When to save: a unit, interval, days and start like a salary schedule's. Null when it's any time in the month. */
+fun savingSchedule(records: List<Record>): Record? = (records.live("settings").firstOrNull()?.data?.get("savingsSchedule") as? JsonObject)?.let { Record("", "payday", data = it) }
+/** Saving days from [start] to [end], without the skipped ones. */
+private fun savingDates(records: List<Record>, schedule: Record, start: String, end: String): List<String> {
+    val skipped = records.live("rollover").map { it.id }.toSet()
+    return paydayDates(schedule, start, end).filter { "saveskip:$it" !in skipped }
+}
+/** Money put aside for the plan in a month. What was saved before a schedule started doesn't count for it. */
+private fun savedForPlan(records: List<Record>, month: String, from: String) =
+    records.live("saving").filter { monthOf(it.date) == month && it.date >= from && !it.flag("leftover") && it.cents > 0 }.sumOf { it.cents }
+
+/** What should have been saved by now this month but wasn't: the amount, its latest day, and the days to skip instead. */
+fun savingDue(records: List<Record>, now: String): SavingDue? {
+    val schedule = savingSchedule(records) ?: return null
+    val each = records.live("settings").first().num("savingsPlan")
+    if (each <= 0) return null
+    val dates = savingDates(records, schedule, "${monthOf(now)}-01", now)
+    val cents = dates.size * each - savedForPlan(records, monthOf(now), schedule.str("from"))
+    return if (cents > 0) SavingDue(cents, dates.last(), dates.takeLast(((cents + each - 1) / each).toInt())) else null
+}
+
 fun summary(records: List<Record>, month: String): Summary {
     val end = lastDay(month)
     val income = records.live("income").filter { it.flag("received") }
@@ -161,7 +183,8 @@ fun summary(records: List<Record>, month: String): Summary {
     val savings = records.live("saving")
     fun List<Record>.within(key: String = "date") = filter { monthOf(it.str(key)) == month }
     fun List<Record>.before(key: String = "date") = filter { monthOf(it.str(key)) < month }.sumOf { it.cents }
-    val planned = savings.within().filter { !it.flag("leftover") && it.cents > 0 }.sumOf { it.cents }
+    val schedule = savingSchedule(records)
+    val times = if (schedule == null) 1 else savingDates(records, schedule, "$month-01", end).size
     val unpaid = duesUntil(records, month).filter { it.paidOn == null || it.paidOn > end }.sumOf { it.cents }
     return Summary(
         carried = income.before() - payments.before("paidOn") - expenses.before() - savings.before(),
@@ -170,7 +193,7 @@ fun summary(records: List<Record>, month: String): Summary {
         bills = payments.within("paidOn").sumOf { it.cents } + unpaid,
         unpaid = unpaid,
         saved = savings.within().sumOf { it.cents },
-        reserve = maxOf(0L, (records.live("settings").firstOrNull()?.num("savingsPlan") ?: 0L) - planned),
+        reserve = maxOf(0L, (records.live("settings").firstOrNull()?.num("savingsPlan") ?: 0L) * times - savedForPlan(records, month, schedule?.str("from") ?: "")),
         spent = expenses.within().sumOf { it.cents },
         savingsTotal = savings.sumOf { it.cents }
     )

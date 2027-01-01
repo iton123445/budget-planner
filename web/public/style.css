@@ -1,14 +1,15 @@
 :root {
+  color-scheme: light;
   --bg: #f5f8f6; --panel: #fff; --ink: #0f1f19; --muted: #43534b; --line: #dbe4df; --field: #75867d;
   --accent: #14624a; --on-accent: #fff; --good: #0a6b41; --good-bg: #d6f3e3; --low: #7a4e00; --low-bg: #ffedc2; --hero: #e3efe8; --track: #c4d9ce;
   --bills: #e8593a; --free: #17a566; --savings: #eda812; --spent: #4a72d9; --warn: #b3231a; --warn-bg: #ffe3de; --deep: #10382b;
   font: 16px/1.5 "Plus Jakarta Sans", system-ui, sans-serif;
 }
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #0d1512; --panel: #17221d; --ink: #eef6f1; --muted: #b7c7be; --line: #2a3932; --field: #7b8f85;
+/* theme.js sets this from the person's choice or their device. */
+:root[data-theme=dark] { color-scheme: dark;
+    --bg: #0d1512; --panel: #17221d; --ink: #eef6f1; --muted: #b7c7be; --line: #2a3932; --field: #7b8f85;
     --accent: #74e3b2; --on-accent: #05271b; --good: #6fe3ad; --good-bg: #143a2b; --low: #f8c954; --low-bg: #3a2e12; --hero: #1c2f27; --track: #35503f;
     --bills: #ff8468; --free: #3fcf8e; --savings: #f6c044; --spent: #8fb0ff; --warn: #ff9d92; --warn-bg: #42201d; --deep: #14402f; }
-}
 /* On the deep green card, everything inside uses these instead. */
 .hero.fine { --panel: #2a6350; --ink: #fff; --muted: #cfe5da; --accent: #8df0bd; --good: #8df0bd; --track: #2e5f4c; --bills: #ff8468; --free: #3fcf8e; --savings: #f6c044; --spent: #9db9ff; }
 * { box-sizing: border-box; }
@@ -70,6 +71,7 @@ label.check { display: flex; align-items: center; gap: .75rem; min-height: 48px;
 .bills { background: var(--bills); } .savings { background: var(--savings); } .spent { background: var(--spent); } .left { background: var(--free); } .none { background: var(--track); }
 .legend { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
 .key { display: grid; justify-content: start; justify-items: start; text-align: left; align-content: center; gap: .125rem; min-height: 60px; min-width: 0; padding: .5rem .75rem; border-radius: 14px; background: color-mix(in srgb, var(--panel) 65%, transparent); font-weight: 700; }
+.key small { font-size: .875rem; font-weight: 500; color: color-mix(in srgb, var(--ink) 88%, transparent); }
 button.key:hover { background: var(--panel); }
 .key .name { display: flex; align-items: center; gap: .5rem; font-weight: 500; }
 .dot { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }

@@ -21,7 +21,7 @@ class App : Application() {
         super.onCreate()
         Store.init(this)
         getSystemService(NotificationManager::class.java)
-            .createNotificationChannel(NotificationChannel(CHANNEL, "Bills and salary days", NotificationManager.IMPORTANCE_DEFAULT))
+            .createNotificationChannel(NotificationChannel(CHANNEL, "Bills, salary and saving days", NotificationManager.IMPORTANCE_DEFAULT))
         val daily = PeriodicWorkRequestBuilder<ReminderWorker>(1, TimeUnit.DAYS).setInitialDelay(Duration.between(LocalDateTime.now(), nextNine())).build()
         WorkManager.getInstance(this).enqueueUniquePeriodicWork("reminders", ExistingPeriodicWorkPolicy.KEEP, daily)
     }
@@ -56,6 +56,8 @@ class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWork
         for (r in paydayReminders(records, now)) {
             show(context, r.id, if (r.date == now) "It\u2019s salary day" else "Did your salary arrive?", "${r.str("name")}: ${money(r.cents)}. Tap when you\u2019ve received it.")
         }
+        val due = savingDue(records, now)
+        if (due != null && savingSchedule(records)!!.flag("notify") && daysBetween(due.date, now) <= 2) show(context, "save:${due.date}", "Time to save", "${money(due.cents)}. Tap when you\u2019ve saved it.")
     }
 
     private fun show(context: Context, tag: String, title: String, text: String) {

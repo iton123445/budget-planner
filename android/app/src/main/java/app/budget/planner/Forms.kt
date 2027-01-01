@@ -46,6 +46,7 @@ fun weekday(n: Int, style: TextStyle = TextStyle.FULL): String = DayOfWeek.of(if
 private fun plain(cents: Long) = if (cents == 0L) "" else "%d.%02d".format(Locale.ROOT, cents / 100, cents % 100)
 
 fun scheduleText(p: Record): String {
+    if (p.str("unit") == "week" && p.num("interval") == 1L && p.ints("days").toSet().size == 7) return "Every day"
     val days = if (p.str("unit") == "month") p.ints("days").sorted().map { it.toString() } else WEEK.filter { it in p.ints("days") }.map { weekday(it) }
     val list = if (days.size < 2) days.joinToString() else days.dropLast(1).joinToString(", ") + " and " + days.last()
     return if (p.str("unit") == "month") "Every month on day $list" else if (p.num("interval") == 1L) "Every $list" else "Every ${p.num("interval")} weeks on $list"
@@ -121,6 +122,19 @@ private fun Sheet(title: String, close: () -> Unit, save: () -> String?, saveTex
             if (delete != null) TextButton({ delete(); close() }, Modifier.fillMaxWidth()) { Text("Delete", color = MaterialTheme.colorScheme.error) }
         }
     }
+}
+
+/** Weekdays or dates of the month to choose. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DayChips(unit: String, days: Set<Int>, change: (Set<Int>) -> Unit) {
+    Text(if (unit == "month") "On these dates" else "On these days", fontWeight = FontWeight.SemiBold)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (n in if (unit == "month") (1..31).toList() else WEEK) {
+            FilterChip(n in days, { change(if (n in days) days - n else days + n) }, { Text(if (unit == "month") "$n" else weekday(n, TextStyle.SHORT)) })
+        }
+    }
+    if (unit == "month") Text("In shorter months, 29 to 31 means the last day.", color = LocalPalette.current.muted)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -233,13 +247,7 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
                     for (n in 1L..4L) FilterChip(unit == "week" && interval == n, { if (unit != "week") days = setOf(5); unit = "week"; interval = n }, { Text(if (n == 1L) "Every week" else "Every $n weeks") })
                     FilterChip(unit == "month", { if (unit != "month") days = setOf(15, 30); unit = "month"; interval = 1 }, { Text("Every month") })
                 }
-                Text(if (unit == "month") "On these dates" else "On these days", fontWeight = FontWeight.SemiBold)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (n in if (unit == "month") (1..31).toList() else WEEK) {
-                        FilterChip(n in days, { days = if (n in days) days - n else days + n }, { Text(if (unit == "month") "$n" else weekday(n, TextStyle.SHORT)) })
-                    }
-                }
-                if (unit == "month") Text("In shorter months, 29 to 31 means the last day.", color = LocalPalette.current.muted)
+                DayChips(unit, days) { days = it }
                 DateField("Starting from", from) { from = it }
                 Toggle("Notify me on my phone", notify) { notify = it }
             }
@@ -299,17 +307,39 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
             var goalName by rememberSaveable { mutableStateOf(s["goalName"]?.jsonPrimitive?.contentOrNull ?: "") }
             var goal by rememberSaveable { mutableStateOf(start("goalCents")) }
             fun read(t: String) = if (Regex("""\s*(0+(\.0+)?)?\s*""").matches(t)) 0L else parseCents(t)
+            val old = savingSchedule(records)
+            val daily = old != null && scheduleText(old) == "Every day"
+            var often by rememberSaveable { mutableStateOf(if (old == null) "any" else if (daily) "day" else if (old.str("unit") == "month") "month" else "${old.num("interval")}") }
+            var days by remember { mutableStateOf(if (old == null || daily) setOf(5) else old.ints("days").toSet()) }
+            var notify by rememberSaveable { mutableStateOf(old?.flag("notify") ?: true) }
             Sheet("Savings plan", close, {
                 val p = read(plan)
                 val g = read(goal)
-                if (p == null || g == null) BAD_AMOUNT else {
-                    actions.save("settings", "settings", "Savings plan updated.", R.drawable.ic_piggy_bank, JsonObject(s + mapOf("savingsPlan" to JsonPrimitive(p), "goalCents" to JsonPrimitive(g), "goalName" to JsonPrimitive(goalName.trim()))))
+                val chosen = if (often == "day") (0..6).toSet() else days
+                if (p == null || g == null) BAD_AMOUNT else if (often != "any" && p > 0 && chosen.isEmpty()) "Choose at least one day." else {
+                    val unit = if (often == "month") "month" else "week"
+                    val interval = often.toLongOrNull() ?: 1L
+                    // A new or changed schedule starts today, so nothing is missing from before.
+                    val same = old != null && old.str("unit") == unit && old.num("interval") == interval && old.ints("days").toSet() == chosen
+                    val schedule = if (often == "any" || p == 0L) emptyMap<String, JsonElement>() else mapOf<String, JsonElement>("savingsSchedule" to buildJsonObject {
+                        put("unit", unit); put("interval", interval); put("days", JsonArray(chosen.sorted().map { JsonPrimitive(it) })); put("notify", notify); put("from", if (same) old!!.str("from") else today())
+                    })
+                    val basics = mapOf<String, JsonElement>("savingsPlan" to JsonPrimitive(p), "goalCents" to JsonPrimitive(g), "goalName" to JsonPrimitive(goalName.trim()))
+                    actions.save("settings", "settings", "Savings plan updated.", R.drawable.ic_piggy_bank, JsonObject((s - "savingsSchedule") + basics + schedule))
                     null
                 }
             }) {
-                Field("Save each month", plan, true) { plan = it }
+                Text("When to save", fontWeight = FontWeight.SemiBold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((key, label) in listOf("any" to "Any time in the month", "day" to "Every day", "1" to "Every week", "2" to "Every 2 weeks", "3" to "Every 3 weeks", "4" to "Every 4 weeks", "month" to "On dates each month"))
+                        FilterChip(often == key, { if ((often == "month") != (key == "month")) days = if (key == "month") setOf(15, 30) else setOf(5); often = key }, { Text(label) })
+                }
+                if (often != "any" && often != "day") DayChips(if (often == "month") "month" else "week", days) { days = it }
+                Field(if (often == "any") "Save each month" else "Save each time", plan, true) { plan = it }
+                if (often != "any") Toggle("Remind me on my phone", notify) { notify = it }
                 Field("Saving for", goalName) { goalName = it }
                 Field("Goal amount", goal, true) { goal = it }
+                Text("Home sets this money aside so you don\u2019t spend it. It counts as saved only when you say so. To stop, clear the amount.", color = LocalPalette.current.muted)
             }
         }
     }
