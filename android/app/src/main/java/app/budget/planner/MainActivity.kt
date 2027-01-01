@@ -31,6 +31,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalContext
@@ -109,6 +111,16 @@ private val LOGO = listOf(
     Piece(Color.White, "M5 0h4a5 5 0 0 1 5 5v44a5 5 0 0 1-5 5h-4a5 5 0 0 1-5-5v-44a5 5 0 0 1 5-5z", Offset(7f, 27f), Offset(-30f, 34f), -70f, 300f),
     Piece(Color(0xFFF6C044), "M22 0h9.5a12.5 12.5 0 0 1 0 25h-9.5a4 4 0 0 1-4-4v-17a4 4 0 0 1 4-4z", Offset(31f, 12.5f), Offset(38f, -26f), 95f, 400f),
     Piece(Color(0xFF3FCF8E), "M22 29h19.5a12.5 12.5 0 0 1 0 25h-19.5a4 4 0 0 1-4-4v-17a4 4 0 0 1 4-4z", Offset(36f, 41.5f), Offset(34f, 30f), -120f, 500f))
+
+/** The finished logo, for pictures. */
+fun drawLogo(canvas: android.graphics.Canvas, x: Float, y: Float, scale: Float) {
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    canvas.save()
+    canvas.translate(x, y)
+    canvas.scale(scale, scale)
+    for (piece in LOGO) canvas.drawPath(PathParser().parsePathString(piece.path).toPath().asAndroidPath(), paint.apply { color = piece.color.toArgb() })
+    canvas.restore()
+}
 
 /** The pieces wait apart, then jump together. It repeats every 8 seconds unless [still], and on a tap; the phone's own "remove animations" setting skips it. */
 @Composable
@@ -591,7 +603,7 @@ private fun BillEntry(d: Due, records: List<Record>, money: Money, actions: Acti
 /* ---------- screens ---------- */
 /** A main button and another one, the same size. */
 @Composable
-private fun ButtonPair(main: String, onMain: () -> Unit, other: String, onOther: () -> Unit) = SameSize(2, 2) { i, size ->
+fun ButtonPair(main: String, onMain: () -> Unit, other: String, onOther: () -> Unit) = SameSize(2, 2) { i, size ->
     val inside = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
     if (i == 0) Button(onMain, size.heightIn(min = 48.dp), contentPadding = inside) { Text(main, textAlign = TextAlign.Center) }
     else Button(onOther, size.heightIn(min = 48.dp), contentPadding = inside, colors = ButtonDefaults.buttonColors(LocalPalette.current.line, LocalPalette.current.ink)) { Text(other, textAlign = TextAlign.Center) }

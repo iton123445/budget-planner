@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { summary, reminders, leftoverPrompt, parseCents, paydayReminders, dueIncome, salaryFor, upcomingBills, plans, cheer, clearing, savingDue, arrangeBills, recap, recapReady, praise } from '../public/calc.js';
+import { summary, reminders, leftoverPrompt, parseCents, paydayReminders, dueIncome, salaryFor, upcomingBills, plans, cheer, clearing, savingDue, arrangeBills, recap, recapReady, praise, shareWords } from '../public/calc.js';
 
 const cases = JSON.parse(readFileSync(new URL('../../shared/cases.json', import.meta.url)));
 for (const c of cases) test(c.name, () => {
@@ -16,6 +16,7 @@ for (const c of cases) test(c.name, () => {
     const r = recap(c.records, c.recap.end, c.recap.count);
     assert.deepEqual(r, c.recap.is);
     assert.equal(praise(r, c.recap.count, String), c.recap.praise);
+    assert.deepEqual([shareWords(r, c.recap.count), shareWords(r, c.recap.count, String)], c.recap.share);
   }
   if (c.ready) assert.deepEqual(recapReady(c.records, c.today), c.ready);
   if (c.clear) {
@@ -70,4 +71,15 @@ test('a recap only praises what really happened', () => {
   assert.match(say({ received: 100, saved: 250 }), /Every bit/);
   assert.match(say({ received: 1000, saved: -50, paid: 10, bills: 1 }), /paid 1 bill\./);
   assert.match(say({ received: 1000 }), /kept track/);
+});
+
+test('the share picture hides amounts unless asked', () => {
+  const r = { received: 987654, paid: 43210, spent: 0, saved: 98765, bills: 3, onTime: 2, finished: ['Secret phone'], months: [{ month: '2026-12', saved: 98765 }] };
+  const hidden = JSON.stringify(shareWords(r, 3));
+  for (const secret of ['987654', '43210', '98765', 'Secret']) assert.ok(!hidden.includes(secret), secret);
+  assert.match(hidden, /9%/);
+  assert.ok(!JSON.stringify(shareWords(r, 3, String)).includes('987654'), 'income is never on it');
+  assert.equal(shareWords({ ...r, received: 0 }, 3).big, '1 of 3');
+  assert.equal(shareWords({ ...r, saved: 0 }, 3).big, '3 bills');
+  assert.equal(shareWords({ ...r, saved: 0, bills: 0, onTime: 0 }, 3).big, 'tracking');
 });

@@ -280,6 +280,25 @@ fun praise(r: Recap, count: Int, money: (Long) -> String): String {
         else -> "You kept track of your money. That\u2019s how it starts. Keep going!"
     }
 }
+data class ShareWords(val label: String, val big: String, val line: String, val facts: List<String>)
+/** The words on the picture people can share. Without [money] it shows no amounts at all. Names of bills and categories never appear. */
+fun shareWords(r: Recap, count: Int, money: ((Long) -> String)?): ShareWords {
+    val part = if (r.received > 0) r.saved * 100 / r.received else 0
+    val span = if (count == 12) "1 year" else "$count months"
+    val bills = "${r.bills} ${if (r.bills == 1) "bill" else "bills"}"
+    val (label, big, line) = when {
+        r.saved > 0 && money != null -> Triple("I saved", money(r.saved), "in $span")
+        r.saved > 0 && part in 1..100 -> Triple("I saved", "$part%", "of everything I received")
+        r.saved > 0 -> Triple("I saved money in", "${r.months.count { it.second > 0 }} of $count", "months")
+        r.bills > 0 && money != null -> Triple("I paid", money(r.paid), "in bills over $span")
+        r.bills > 0 -> Triple("I paid", bills, "in $span")
+        else -> Triple("I started", "tracking", "my money")
+    }
+    val facts = mutableListOf<String>()
+    if (r.bills > 0) facts += if (r.onTime == r.bills) "$bills paid, all on time" else if (r.onTime > 0) "$bills paid, ${r.onTime} on time" else "$bills paid"
+    if (r.finished.isNotEmpty()) facts += "${r.finished.size} payment ${if (r.finished.size == 1) "plan" else "plans"} finished"
+    return ShareWords(label, big, line, facts)
+}
 /** The recap that is ready this month: after every 3 months of using the planner, for 3, 6, 9 or 12 months. */
 fun recapReady(records: List<Record>, now: String): RecapReady? {
     val month = monthOf(now)

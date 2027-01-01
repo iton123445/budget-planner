@@ -216,3 +216,4 @@ input.switch:checked { background: var(--accent); border-color: var(--accent); }
 .rain { position: absolute; inset: 0; pointer-events: none; } .rain i { position: absolute; top: -16px; width: 9px; height: 14px; border-radius: 3px; animation: rain 2s ease-in both; }
 @keyframes rain { to { transform: translate(var(--drift), 360px) rotate(var(--turn)); opacity: .2; } }
 @keyframes grow { from { transform: scaleY(0); } }
+.share-card { display: block; width: auto; max-width: 100%; max-height: 46vh; height: auto; margin: 0 auto; border-radius: 20px; }

@@ -27,7 +27,7 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 
 fun spanName(count: Int) = if (count == 12) "1-year" else "$count-month"
-private fun monthYear(m: String) = "${shortMonth(m)} ${m.take(4)}"
+fun monthYear(m: String) = "${shortMonth(m)} ${m.take(4)}"
 
 /** What happened over the last months, with the good parts first. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -37,10 +37,15 @@ fun RecapSheet(form: Form.Recap, records: List<Record>, money: Money, close: () 
     var count by rememberSaveable { mutableIntStateOf(form.count) }
     val r = remember(records, count) { recap(records, form.end, count) }
     var picked by remember(count) { mutableStateOf(r.best) }
+    var sharing by rememberSaveable { mutableStateOf(false) }
     val rain = remember { Animatable(if (form.party) 0f else 1f) }
     LaunchedEffect(Unit) { rain.animateTo(1f, tween(2800, easing = LinearEasing)) }
     ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.nestedScroll(KeepSheetStill).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp), Arrangement.spacedBy(16.dp)) {
+            if (sharing) {
+                ShareRecap(r, count, form.end, money) { sharing = false }
+                return@Column
+            }
             Text(if (count == 12) "Your last year" else "Your last $count months", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             SameSize(4, 4, 6) { i, size -> val n = (i + 1) * 3; Choice(n == count, if (n == 12) "1 year" else "$n months", size.testTag("recap-$n")) { count = n } }
             val deep = p.onDeep()
@@ -99,7 +104,8 @@ fun RecapSheet(form: Form.Recap, records: List<Record>, money: Money, close: () 
                 if (r.onTime > 0) Win(R.drawable.ic_calendar, "${plural(r.onTime, "bill")} paid on time.")
                 r.top?.let { (name, cents) -> Win(categoryIcon(name, records), "Most of your spending was $name: ${money(cents)}.") }
             }
-            Button(close, Modifier.fillMaxWidth().height(52.dp)) { Text("Done") }
+            if (r.received != 0L || r.paid != 0L || r.spent != 0L || r.saved != 0L) ButtonPair("Share", { sharing = true }, "Done", close)
+            else Button(close, Modifier.fillMaxWidth().height(52.dp)) { Text("Done") }
         }
     }
 }

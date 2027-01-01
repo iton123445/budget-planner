@@ -1,7 +1,7 @@
 import * as store from './store.js';
 import { makeBackup, readBackup } from './backup.js';
 import icons from './icons.js';
-import { summary, incomeFor, dueIncome, salaryFor, upcomingBills, savingDue, arrangeBills, recap, recapReady, praise, billsFor, plans, cheer, usedMonths, clearing, REMIND, leftoverPrompt, parseCents, live, today, monthOf, addMonths, lastDay, daysBetween } from './calc.js';
+import { summary, incomeFor, dueIncome, salaryFor, upcomingBills, savingDue, arrangeBills, recap, recapReady, praise, shareWords, billsFor, plans, cheer, usedMonths, clearing, REMIND, leftoverPrompt, parseCents, live, today, monthOf, addMonths, lastDay, daysBetween } from './calc.js';
 
 const root = document.getElementById('app'), dialog = document.getElementById('dialog');
 const CATEGORY_ICONS = { Food: 'utensils', Transport: 'bus', Shopping: 'shopping-bag', Health: 'heart-pulse', Fun: 'party-popper', Family: 'users', Other: 'ellipsis' };
@@ -500,12 +500,83 @@ function recapSheet(end, first, party = false) {
         return h('button', { type: 'button', 'aria-label': name, onclick: show, onmouseenter: show, onfocus: show }, h('span', { class: 'track' }, bar), new Date(m.month + '-01T00:00').toLocaleDateString(undefined, { month: count > 6 ? 'narrow' : 'short' }));
       })), said),
       wins.length > 0 && h('ul', { class: 'wins' }, wins.map(([name, text]) => h('li', {}, icon(name), h('span', {}, text)))),
-      h('button', { class: 'main', onclick: () => dialog.close() }, 'Done')].filter(Boolean));
+      h('div', { class: 'buttons' }, !empty && h('button', { class: 'main', onclick: () => shareView(r, count) }, icon('share-2'), 'Share'), h('button', { onclick: () => dialog.close() }, 'Done'))].filter(Boolean));
+    if (!calm() && cents > 0) {
+      const start = performance.now(), step = now => {
+        const p = Math.min(1, Math.max(0, now - start) / 1100);
+        big.textContent = money(Math.round(cents * (1 - (1 - p) ** 3)));
+        if (p < 1 && big.isConnected) requestAnimationFrame(step);
+      };
+      big.textContent = money(0);
+      requestAnimationFrame(step);
+    }
+  };
+  const shareView = (r, count) => {
+    const canvas = h('canvas', { width: 1080, height: 1350, class: 'share-card', role: 'img' }), name = `budget-recap-${end}.png`;
+    let file;
+    const paint = async shown => {
+      file = null;
+      canvas.setAttribute('aria-label', await drawShare(canvas, r, count, end, shown));
+      const blob = await new Promise(ok => canvas.toBlob(ok, 'image/png'));
+      file = blob && new File([blob], name, { type: 'image/png' });
+    };
+    const save = () => {
+      if (!file) return toast('The picture isn’t ready yet. Try again.', null, 'bell', 'warn');
+      const url = URL.createObjectURL(file);
+      h('a', { href: url, download: name }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      dialog.close();
+      toast('Picture saved. Look in your downloads.');
+    };
+    const send = async () => {
+      if (!file) return toast('The picture isn’t ready yet. Try again.', null, 'bell', 'warn');
+      try { await navigator.share({ files: [file] }); } catch (e) { if (e.name !== 'AbortError') save(); }
+    };
+    const canSend = navigator.canShare?.({ files: [new File(['x'], name, { type: 'image/png' })] });
+    box.replaceChildren(h('h2', { id: 'dialog-title' }, 'Share my recap'), canvas,
+      h('label', { class: 'check between' }, h('span', { class: 'what' }, 'Show my amounts', h('small', {}, 'Off: no money amounts on the picture.')), h('input', { type: 'checkbox', class: 'switch', role: 'switch', onchange: e => paint(e.target.checked) })),
+      h('div', { class: 'buttons' }, canSend && h('button', { class: 'main', onclick: send }, icon('share-2'), 'Share'), h('button', { class: canSend ? '' : 'main', onclick: save }, 'Save picture')),
+      h('button', { class: 'plain', onclick: () => draw(count, false) }, 'Back to my recap'));
+    dialog.scrollTop = 0;
+    paint(false);
   };
   draw(first, party);
   dialog.replaceChildren(box);
   dialog.showModal();
   dialog.scrollTop = 0;
+}
+/** Paints the picture people can post, and returns its words. RecapShare.kt draws the same one. */
+async function drawShare(canvas, r, count, end, shown) {
+  const w = shareWords(r, count, shown ? money : null), c = canvas.getContext('2d'), range = `${shortMonthYear(r.months[0].month)} to ${shortMonthYear(end)}`;
+  const font = (size, weight) => `${weight} ${size}px 'Plus Jakarta Sans', sans-serif`;
+  await Promise.all([500, 700, 800].map(weight => document.fonts.load(font(40, weight), w.big + 'Abc'))).catch(() => {});
+  const text = (value, x, y, size, weight, color, width = 900) => {
+    do c.font = font(size, weight); while (c.measureText(value).width > width && (size -= 4) > 20);
+    c.fillStyle = color; c.fillText(value, x, y);
+  };
+  const block = (x, y, width, height, radius, color) => { c.fillStyle = color; c.beginPath(); c.roundRect(x, y, width, height, radius); c.fill(); };
+  c.fillStyle = '#10382b'; c.fillRect(0, 0, 1080, 1350);
+  ['#f6c044', '#3fcf8e', '#ff8468', '#9db9ff'].forEach((color, k) => { for (let i = 0; i < 5; i++) {
+    c.save(); c.translate(660 + (i * 97 + k * 61) % 390, 60 + (i * 83 + k * 47) % 330); c.rotate(i * 1.3 + k); block(-11, -17, 22, 34, 7, color); c.restore();
+  } });
+  c.save(); c.translate(90, 90); c.scale(1.6, 1.6); LOGO.forEach(([, d], i) => { c.fillStyle = ['#ffffff', '#f6c044', '#3fcf8e'][i]; c.fill(new Path2D(d)); }); c.restore();
+  text('Budget planner', 200, 148, 40, 700, '#ffffff', 420);
+  text(`My ${spanName(count)} recap`, 90, 330, 56, 800, '#ffffff', 540);
+  text(range, 90, 388, 36, 500, '#cfe5da', 540);
+  text(w.label, 90, 530, 48, 700, '#ffffff'); text(w.big, 90, 690, 170, 800, '#8df0bd'); text(w.line, 90, 765, 44, 500, '#ffffff');
+  let y = 880;
+  if (r.best) {
+    const top = Math.max(...r.months.map(m => m.saved)), slot = 900 / count, wide = Math.min(slot - 12, 110);
+    r.months.forEach((m, i) => {
+      const tall = Math.max(0, m.saved) / top * 200, x = 90 + slot * i + (slot - wide) / 2;
+      if (tall > 0) block(x, 1060 - tall, wide, tall, [Math.min(10, tall), Math.min(10, tall), 0, 0], m.month === r.best ? '#f6c044' : '#4f8f76');
+      c.textAlign = 'center'; text(new Date(m.month + '-01T00:00').toLocaleDateString(undefined, { month: count > 6 ? 'narrow' : 'short' }), x + wide / 2, 1105, 32, 500, '#cfe5da', slot); c.textAlign = 'left';
+    });
+    c.fillStyle = '#2e5f4c'; c.fillRect(90, 1060, 900, 3);
+    y = 1195;
+  }
+  w.facts.forEach((fact, i) => { block(90, y + i * 66 - 29, 30, 30, 9, '#3fcf8e'); text(fact, 142, y + i * 66, 40, 700, '#ffffff', 848); });
+  return [`My ${spanName(count)} recap, ${range}.`, `${w.label} ${w.big} ${w.line}.`, ...w.facts].join(' ');
 }
 function planItem(p) {
   const bill = byId(p.billId);

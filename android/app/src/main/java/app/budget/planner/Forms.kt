@@ -77,7 +77,7 @@ private fun Field(label: String, value: String, number: Boolean = false, tooLong
     keyboardOptions = KeyboardOptions(keyboardType = if (whole) KeyboardType.Number else if (number) KeyboardType.Decimal else KeyboardType.Text))
 
 @Composable
-private fun Toggle(label: String, on: Boolean, onChange: (Boolean) -> Unit) = Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+fun Toggle(label: String, on: Boolean, onChange: (Boolean) -> Unit) = Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
     Text(label, Modifier.weight(1f), fontWeight = FontWeight.Medium)
     Switch(on, onChange)
 }

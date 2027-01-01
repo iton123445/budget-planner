@@ -9,6 +9,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.FixMethodOrder
 import org.junit.Rule
@@ -276,7 +277,18 @@ class PlannerTest {
         waitFor(hasText("Your last year"))
         app.onNodeWithText("Done").performScrollTo()
         picture("recap-year")
-        app.onNodeWithText("Done").performClick()
+        app.onNodeWithText("Share").performScrollTo().performClick()
+        waitFor(hasText("Share my recap"))
+        picture("recap-share")
+        app.onNode(isToggleable()).performScrollTo().performClick()
+        app.onNode(isToggleable()).assertIsOn()
+        picture("recap-share-amounts")
+        // Other apps can really read the picture we hand them.
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val made = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888)
+        assertEquals(4, context.contentResolver.openInputStream(shareUri(context, made))!!.use { android.graphics.BitmapFactory.decodeStream(it) }.width)
+        app.onNodeWithText("Back to my recap").performScrollTo().performClick()
+        app.onNodeWithText("Done").performScrollTo().performClick()
         gone("Your last year")
         openTab("Settings")
         app.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Dark"))

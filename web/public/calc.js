@@ -267,6 +267,18 @@ export function praise(r, count, money) {
   if (r.bills > 0) return `You paid ${r.bills} ${r.bills === 1 ? 'bill' : 'bills'}. That takes discipline. Well done!`;
   return 'You kept track of your money. That’s how it starts. Keep going!';
 }
+/** The words on the picture people can share. Without `money` it shows no amounts at all. Names of bills and categories never appear. */
+export function shareWords(r, count, money) {
+  const part = r.received > 0 ? Math.floor(r.saved * 100 / r.received) : 0, span = count === 12 ? '1 year' : `${count} months`, good = r.months.filter(m => m.saved > 0).length;
+  const bills = `${r.bills} ${r.bills === 1 ? 'bill' : 'bills'}`;
+  const [label, big, line] = r.saved > 0
+    ? money ? ['I saved', money(r.saved), `in ${span}`] : part > 0 && part <= 100 ? ['I saved', `${part}%`, 'of everything I received'] : ['I saved money in', `${good} of ${count}`, 'months']
+    : r.bills > 0 ? ['I paid', money ? money(r.paid) : bills, money ? `in bills over ${span}` : `in ${span}`] : ['I started', 'tracking', 'my money'];
+  const facts = [];
+  if (r.bills > 0) facts.push(r.onTime === r.bills ? `${bills} paid, all on time` : r.onTime > 0 ? `${bills} paid, ${r.onTime} on time` : `${bills} paid`);
+  if (r.finished.length) facts.push(`${r.finished.length} payment ${r.finished.length === 1 ? 'plan' : 'plans'} finished`);
+  return { label, big, line, facts };
+}
 /** The recap that is ready this month: after every 3 months of using the planner, for 3, 6, 9 or 12 months. `next` is the month the following one is ready. */
 export function recapReady(records, now) {
   const first = usedMonths(records).at(-1), month = monthOf(now);
