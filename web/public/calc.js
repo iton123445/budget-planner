@@ -143,10 +143,10 @@ export function upcomingBills(records, month) {
   }).sort((a, b) => a.due.localeCompare(b.due));
 }
 
-/** Saving days from `start` to `end`, without the skipped ones. */
-function savingDates(records, schedule, start, end) {
+/** Saving days from `start` to `end`, without the skipped ones or those after the plan's own end. */
+function savingDates(records, { savingsSchedule, savingsEnd }, start, end) {
   const skipped = new Set(live(records, 'rollover').map(r => r.id));
-  return paydayDates(schedule, start, end).filter(d => !skipped.has(`saveskip:${d}`));
+  return paydayDates(savingsSchedule, start, end).filter(d => !(savingsEnd && d > savingsEnd) && !skipped.has(`saveskip:${d}`));
 }
 /** Money put aside for the plan in a month. What was saved before a schedule started doesn't count for it. */
 const savedForPlan = (records, month, from = '') => sum(live(records, 'saving'), d => monthOf(d.date) === month && d.date >= from && !d.leftover && d.cents > 0 ? d.cents : 0);
@@ -155,7 +155,7 @@ const savedForPlan = (records, month, from = '') => sum(live(records, 'saving'),
 export function savingDue(records, now) {
   const s = live(records, 'settings')[0]?.data, schedule = s?.savingsSchedule, month = monthOf(now);
   if (!schedule || !s.savingsPlan) return null;
-  const dates = savingDates(records, schedule, `${month}-01`, now), cents = dates.length * s.savingsPlan - savedForPlan(records, month, schedule.from);
+  const dates = savingDates(records, s, `${month}-01`, now), cents = dates.length * s.savingsPlan - savedForPlan(records, month, schedule.from);
   return cents > 0 ? { cents, date: dates.at(-1), skip: dates.slice(-Math.ceil(cents / s.savingsPlan)) } : null;
 }
 
@@ -175,7 +175,9 @@ export function summary(records, month) {
   const paid = sum(payments, d => inMonth(d.paidOn) ? d.cents : 0);
   const spent = sum(expenses, d => inMonth(d.date) ? d.cents : 0);
   const saved = sum(savings, d => inMonth(d.date) ? d.cents : 0);
-  const schedule = settings?.savingsSchedule, times = schedule ? savingDates(records, schedule, start, end).length : 1;
+  const schedule = settings?.savingsSchedule, { savingsStart = '', savingsEnd } = settings || {};
+  // Without saving days, a plan counts for every month it touches.
+  const times = schedule ? savingDates(records, settings, start, end).length : savingsStart <= end && !(savingsEnd && savingsEnd < start) ? 1 : 0;
   const reserve = Math.max(0, (settings?.savingsPlan || 0) * times - savedForPlan(records, month, schedule?.from));
   const carried = sum(income, d => d.received && before(d.date) ? d.cents : 0)
     - sum(payments, d => before(d.paidOn) ? d.cents : 0)

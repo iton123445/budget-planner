@@ -49,6 +49,7 @@ const categories = (s = settings()) => [...CATEGORIES.filter(c => !s.hidden.incl
 const plainAmount = cents => cents ? (cents / 100).toFixed(2) : '';
 const monthName = m => new Date(m + '-01T00:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
 const dayName = d => new Date(d + 'T00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+const fullDate = d => `${dayName(d)}, ${d.slice(0, 4)}`;
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 function dueText(d) {
   const part = !d.of ? '' : d.part === d.of ? ', last payment' : `, payment ${d.part} of ${d.of}`;
@@ -250,6 +251,12 @@ function savingForm(sign) {
     save('saving', { cents: cents * sign, date: v.date, leftover: false }, undefined, `${money(cents)} ${sign > 0 ? 'moved to' : 'taken from'} savings.${sign > 0 ? ' Keep it up!' : ''}`, 'piggy-bank', sign > 0 ? 'good' : 'warn');
   }, null, sign > 0 ? 'Move to savings' : 'Take out');
 }
+/** A date that can be left empty or removed. */
+function optionalDate(label, name, value = '') {
+  const input = h('input', { type: 'date', name, value }), remove = h('button', { type: 'button', class: 'plain', hidden: !value, 'aria-label': `Remove ${label.toLowerCase()}`, onclick: () => { input.value = ''; remove.hidden = true; input.focus(); } }, 'Remove');
+  input.addEventListener('input', () => { remove.hidden = !input.value; });
+  return h('div', { class: 'col tight' }, h('label', {}, `${label} (optional)`, input), remove);
+}
 function planForm() {
   const s = settings(), old = s.savingsSchedule, daily = old?.unit === 'week' && old.interval === 1 && old.days.length === 7;
   const now = !old ? 'any' : daily ? 'day' : old.unit === 'month' ? 'month' : String(old.interval);
@@ -261,20 +268,27 @@ function planForm() {
   show(now);
   openForm('Savings plan', [h('label', {}, 'When to save', often), days.box,
     h('label', {}, name, h('input', { name: 'plan', inputMode: 'decimal', autocomplete: 'off', value: plainAmount(s.savingsPlan) })), notify,
+    optionalDate('Start date', 'start', s.savingsStart), optionalDate('End date', 'end', s.savingsEnd),
     field('Saving for', 'goalName', { value: s.goalName, maxLength: 80, placeholder: 'Emergency fund' }), amount('Goal amount', 'goal', s.goalCents, false),
-    h('p', { class: 'muted' }, 'Home sets this money aside so you don’t spend it. It counts as saved only when you say so. To stop, clear the amount.')], v => {
+    h('p', { class: 'muted' }, 'Home sets this money aside so you don’t spend it. It counts as saved only when you say so. With no dates, the plan keeps going until you change it.'),
+    s.savingsPlan > 0 && h('button', { type: 'button', class: 'plain', onclick: e => { const { form } = e.target; form.elements.plan.value = ''; form.requestSubmit(); } }, 'Stop plan')], v => {
     const read = t => t.trim() === '' || /^0+(\.0+)?$/.test(t.trim()) ? 0 : parseCents(t);
     const savingsPlan = read(v.plan), goalCents = read(v.goal);
     if (savingsPlan === null || goalCents === null) return BAD_AMOUNT;
-    const { savingsSchedule, ...next } = { ...s, savingsPlan, goalCents, goalName: v.goalName.trim() };
+    if (savingsPlan && v.start && v.end && v.end < v.start) return 'The end date is before the start date.';
+    const { savingsSchedule, savingsStart, savingsEnd, ...next } = { ...s, savingsPlan, goalCents, goalName: v.goalName.trim() };
+    if (savingsPlan && v.start) next.savingsStart = v.start;
+    if (savingsPlan && v.end) next.savingsEnd = v.end;
     if (v.often !== 'any' && savingsPlan) {
       const chosen = v.often === 'day' ? [0, 1, 2, 3, 4, 5, 6] : days.chosen();
       if (!chosen.length) return 'Choose at least one day.';
       const schedule = { unit: v.often === 'month' ? 'month' : 'week', interval: Number(v.often) || 1, days: chosen, notify: !!v.notify };
-      // A new or changed schedule starts today, so nothing is missing from before.
-      next.savingsSchedule = { ...schedule, from: old && sameDays(old, schedule) ? old.from : today() };
+      // Unless a new start date says otherwise, new or changed days count from today, so nothing is missing from before.
+      const same = old && sameDays(old, schedule), newStart = v.start && v.start !== s.savingsStart, now = today();
+      const from = newStart || v.start > now ? v.start : same && old.from < now ? old.from : now;
+      next.savingsSchedule = { ...schedule, from };
     }
-    save('settings', next, 'settings', 'Savings plan updated.', 'piggy-bank');
+    save('settings', next, 'settings', s.savingsPlan && !savingsPlan ? 'Savings plan stopped. Money you saved stays.' : 'Savings plan updated.', 'piggy-bank');
   });
 }
 /** What to say after paying: how much of a plan is left, or that the month is done. */
@@ -464,7 +478,7 @@ function Savings(all) {
       h('p', { class: 'big num' }, money(total)),
       s.goalCents > 0 && goalBar(total / s.goalCents),
       h('p', { class: 'muted' }, s.goalCents > 0 ? `${Math.max(0, Math.floor(total / s.goalCents * 100))}% of ${money(s.goalCents)}${s.goalName ? ` for ${s.goalName}` : ''}.` : 'Set a goal to see your progress.',
-        s.savingsPlan > 0 ? ` You plan to save ${money(s.savingsPlan)} ${s.savingsSchedule ? scheduleText(s.savingsSchedule).replace('Every', 'every') : 'each month'}.` : ''),
+        s.savingsPlan > 0 ? ` You plan to save ${money(s.savingsPlan)} ${s.savingsSchedule ? scheduleText(s.savingsSchedule).replace('Every', 'every') : 'each month'}${s.savingsStart ? ` from ${fullDate(s.savingsStart)}` : ''}${s.savingsEnd ? ` until ${fullDate(s.savingsEnd)}` : ''}.` : ''),
       s.savingsPlan > 0 && h('p', { class: 'total' }, `${monthName(month)}: ${money(Math.max(0, now.saved))} saved, ${money(now.reserve)} not saved yet.`),
       h('div', { class: 'buttons' }, h('button', { class: 'main', onclick: () => savingForm(1) }, 'Move to savings'), h('button', { onclick: () => savingForm(-1), disabled: total <= 0 }, 'Take from savings'))),
     section('History', list.map(r => flash(item(iconTile('piggy-bank', r.data.cents > 0 ? 'good' : ''), r.data.cents < 0 ? 'Taken out' : r.data.leftover ? 'Month’s leftover' : 'Saved', `${dayName(r.data.date)}`,

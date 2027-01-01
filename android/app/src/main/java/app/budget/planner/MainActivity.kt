@@ -817,7 +817,7 @@ private fun LazyListScope.savings(records: List<Record>, month: String, money: M
                 LinearProgressIndicator({ part }, Modifier.fillMaxWidth().height(14.dp), color = p.savings, trackColor = p.panel, gapSize = 0.dp, drawStopIndicator = {})
             }
             Text((if (goal > 0) "${maxOf(0, total * 100 / goal)}% of ${money(goal)}${if (goalName.isEmpty()) "" else " for $goalName"}." else "Set a goal to see your progress.") +
-                if (plan > 0) " You plan to save ${money(plan)} ${savingSchedule(records)?.let { scheduleText(it).replace("Every", "every") } ?: "each month"}." else "")
+                if (plan > 0) " You plan to save ${money(plan)} ${savingSchedule(records)?.let { scheduleText(it).replace("Every", "every") } ?: "each month"}${planDate(records, "savingsStart").let { if (it.isEmpty()) "" else " from ${fullDate(it)}" }}${planDate(records, "savingsEnd").let { if (it.isEmpty()) "" else " until ${fullDate(it)}" }}." else "")
             if (plan > 0) Text("${monthName(month)}: ${money(maxOf(0L, now.saved))} saved, ${money(now.reserve)} not saved yet.", fontWeight = FontWeight.SemiBold)
             Button({ actions.open(Form.Saving(1)) }, Modifier.fillMaxWidth()) { Text("Move to savings") }
             OutlinedButton({ actions.open(Form.Saving(-1)) }, Modifier.fillMaxWidth(), enabled = total > 0) { Text("Take from savings") }

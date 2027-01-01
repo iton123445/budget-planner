@@ -156,10 +156,13 @@ fun upcomingBills(records: List<Record>, month: String): List<Due> {
 
 /** When to save: a unit, interval, days and start like a salary schedule's. Null when it's any time in the month. */
 fun savingSchedule(records: List<Record>): Record? = (records.live("settings").firstOrNull()?.data?.get("savingsSchedule") as? JsonObject)?.let { Record("", "payday", data = it) }
-/** Saving days from [start] to [end], without the skipped ones. */
+/** The plan's "savingsStart" or "savingsEnd", or "" when not set. */
+fun planDate(records: List<Record>, key: String): String = records.live("settings").firstOrNull()?.str(key) ?: ""
+/** Saving days from [start] to [end], without the skipped ones or those after the plan's own end. */
 private fun savingDates(records: List<Record>, schedule: Record, start: String, end: String): List<String> {
     val skipped = records.live("rollover").map { it.id }.toSet()
-    return paydayDates(schedule, start, end).filter { "saveskip:$it" !in skipped }
+    val last = planDate(records, "savingsEnd")
+    return paydayDates(schedule, start, end).filter { (last.isEmpty() || it <= last) && "saveskip:$it" !in skipped }
 }
 /** Money put aside for the plan in a month. What was saved before a schedule started doesn't count for it. */
 private fun savedForPlan(records: List<Record>, month: String, from: String) =
@@ -184,7 +187,10 @@ fun summary(records: List<Record>, month: String): Summary {
     fun List<Record>.within(key: String = "date") = filter { monthOf(it.str(key)) == month }
     fun List<Record>.before(key: String = "date") = filter { monthOf(it.str(key)) < month }.sumOf { it.cents }
     val schedule = savingSchedule(records)
-    val times = if (schedule == null) 1 else savingDates(records, schedule, "$month-01", end).size
+    val last = planDate(records, "savingsEnd")
+    // Without saving days, a plan counts for every month it touches.
+    val times = if (schedule != null) savingDates(records, schedule, "$month-01", end).size
+        else if (planDate(records, "savingsStart") <= end && (last.isEmpty() || last >= "$month-01")) 1 else 0
     val unpaid = duesUntil(records, month).filter { it.paidOn == null || it.paidOn > end }.sumOf { it.cents }
     return Summary(
         carried = income.before() - payments.before("paidOn") - expenses.before() - savings.before(),

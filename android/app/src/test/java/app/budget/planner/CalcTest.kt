@@ -10,7 +10,7 @@ class CalcTest {
     private fun JsonObject.text(key: String) = getValue(key).jsonPrimitive.content
 
     @Test fun sharedCases() {
-        assertTrue(cases.size >= 17)
+        assertTrue(cases.size >= 21)
         for (c in cases) {
             val name = c.text("name")
             val records = c.getValue("records").jsonArray.map { Json.decodeFromJsonElement<Record>(it) }

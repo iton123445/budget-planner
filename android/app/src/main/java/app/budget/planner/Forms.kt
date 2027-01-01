@@ -68,10 +68,10 @@ private fun Toggle(label: String, on: Boolean, onChange: (Boolean) -> Unit) = Ro
 private fun DateField(label: String, date: String, pastOnly: Boolean = false, onChange: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
     OutlinedButton({ open = true }, Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(12.dp)) {
-        Text("$label: ${dayName(date)}, ${date.take(4)}")
+        Text(if (date.isEmpty()) label else "$label: ${fullDate(date)}")
     }
     if (open) {
-        val picker = rememberDatePickerState(LocalDate.parse(date).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(), selectableDates = object : SelectableDates {
+        val picker = rememberDatePickerState(LocalDate.parse(date.ifEmpty { today() }).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(), selectableDates = object : SelectableDates {
             private val last = LocalDate.now()
             override fun isSelectableDate(utcTimeMillis: Long) = !pastOnly || !Instant.ofEpochMilli(utcTimeMillis).atZone(ZoneOffset.UTC).toLocalDate().isAfter(last)
             override fun isSelectableYear(year: Int) = !pastOnly || year <= last.year
@@ -83,6 +83,15 @@ private fun DateField(label: String, date: String, pastOnly: Boolean = false, on
             }) { Text("Choose") }
         }, dismissButton = { TextButton({ open = false }) { Text("Cancel") } }) { DatePicker(picker) }
     }
+}
+
+fun fullDate(date: String) = "${dayName(date)}, ${date.take(4)}"
+
+/** A date that can be left empty or removed. */
+@Composable
+private fun OptionalDate(label: String, date: String, onChange: (String) -> Unit) = Column {
+    DateField(if (date.isEmpty()) "$label (optional)" else label, date, onChange = onChange)
+    if (date.isNotEmpty()) TextButton({ onChange("") }) { Text("Remove ${label.lowercase()}") }
 }
 
 /** Scrolling a form past its end would drag the whole sheet and shake it. The sheet moves only by its handle. */
@@ -312,20 +321,29 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
             var often by rememberSaveable { mutableStateOf(if (old == null) "any" else if (daily) "day" else if (old.str("unit") == "month") "month" else "${old.num("interval")}") }
             var days by remember { mutableStateOf(if (old == null || daily) setOf(5) else old.ints("days").toSet()) }
             var notify by rememberSaveable { mutableStateOf(old?.flag("notify") ?: true) }
+            var first by rememberSaveable { mutableStateOf(planDate(records, "savingsStart")) }
+            var last by rememberSaveable { mutableStateOf(planDate(records, "savingsEnd")) }
+            val basis = s - setOf("savingsSchedule", "savingsStart", "savingsEnd")
+            fun stop() = actions.save("settings", "settings", "Savings plan stopped. Money you saved stays.", R.drawable.ic_piggy_bank, JsonObject(basis + ("savingsPlan" to JsonPrimitive(0))))
             Sheet("Savings plan", close, {
                 val p = read(plan)
                 val g = read(goal)
                 val chosen = if (often == "day") (0..6).toSet() else days
-                if (p == null || g == null) BAD_AMOUNT else if (often != "any" && p > 0 && chosen.isEmpty()) "Choose at least one day." else {
+                if (p == null || g == null) BAD_AMOUNT else if (often != "any" && p > 0 && chosen.isEmpty()) "Choose at least one day."
+                else if (p > 0 && first.isNotEmpty() && last.isNotEmpty() && last < first) "The end date is before the start date." else {
                     val unit = if (often == "month") "month" else "week"
                     val interval = often.toLongOrNull() ?: 1L
-                    // A new or changed schedule starts today, so nothing is missing from before.
+                    // Unless a new start date says otherwise, new or changed days count from today, so nothing is missing from before.
                     val same = old != null && old.str("unit") == unit && old.num("interval") == interval && old.ints("days").toSet() == chosen
+                    val now = today()
+                    val from = if (first.isNotEmpty() && (first != planDate(records, "savingsStart") || first > now)) first else if (same && old!!.str("from") < now) old.str("from") else now
+                    val dates = if (p == 0L) emptyMap() else mapOf("savingsStart" to first, "savingsEnd" to last).filterValues { it.isNotEmpty() }.mapValues { JsonPrimitive(it.value) }
                     val schedule = if (often == "any" || p == 0L) emptyMap<String, JsonElement>() else mapOf<String, JsonElement>("savingsSchedule" to buildJsonObject {
-                        put("unit", unit); put("interval", interval); put("days", JsonArray(chosen.sorted().map { JsonPrimitive(it) })); put("notify", notify); put("from", if (same) old!!.str("from") else today())
+                        put("unit", unit); put("interval", interval); put("days", JsonArray(chosen.sorted().map { JsonPrimitive(it) })); put("notify", notify); put("from", from)
                     })
                     val basics = mapOf<String, JsonElement>("savingsPlan" to JsonPrimitive(p), "goalCents" to JsonPrimitive(g), "goalName" to JsonPrimitive(goalName.trim()))
-                    actions.save("settings", "settings", "Savings plan updated.", R.drawable.ic_piggy_bank, JsonObject((s - "savingsSchedule") + basics + schedule))
+                    if (p == 0L && start("savingsPlan").isNotEmpty()) actions.save("settings", "settings", "Savings plan stopped. Money you saved stays.", R.drawable.ic_piggy_bank, JsonObject(basis + basics))
+                    else actions.save("settings", "settings", "Savings plan updated.", R.drawable.ic_piggy_bank, JsonObject(basis + basics + dates + schedule))
                     null
                 }
             }) {
@@ -337,9 +355,12 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
                 if (often != "any" && often != "day") DayChips(if (often == "month") "month" else "week", days) { days = it }
                 Field(if (often == "any") "Save each month" else "Save each time", plan, true) { plan = it }
                 if (often != "any") Toggle("Remind me on my phone", notify) { notify = it }
+                OptionalDate("Start date", first) { first = it }
+                OptionalDate("End date", last) { last = it }
                 Field("Saving for", goalName) { goalName = it }
                 Field("Goal amount", goal, true) { goal = it }
-                Text("Home sets this money aside so you don\u2019t spend it. It counts as saved only when you say so. To stop, clear the amount.", color = LocalPalette.current.muted)
+                Text("Home sets this money aside so you don\u2019t spend it. It counts as saved only when you say so. With no dates, the plan keeps going until you change it.", color = LocalPalette.current.muted)
+                if (start("savingsPlan").isNotEmpty()) TextButton({ stop(); close() }) { Text("Stop plan") }
             }
         }
     }
