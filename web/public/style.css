@@ -115,7 +115,7 @@ button.key:hover { background: var(--panel); }
 .what button::after { content: ''; position: absolute; inset: -8px -12px -8px 0; }
 .what button { position: relative; min-width: 44px; background: none; padding: 0; min-height: 28px; text-align: left; justify-content: start; overflow-wrap: anywhere; border-radius: 6px; }
 .what strong { font-weight: 650; }
-.what button .icon { width: 20px; height: 20px; color: var(--accent); }
+.what button .icon, .what strong .icon { width: 20px; height: 20px; color: var(--accent); } .what strong:has(.icon) { display: inline-flex; align-items: center; gap: .5rem; }
 .total { margin-top: .125rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .later { justify-content: space-between; border-radius: 20px; padding: .875rem 1.25rem; background: var(--hero); text-align: left; } .later small { display: block; font-size: .9375rem; font-weight: 500; color: var(--muted); }
 .back { margin: -.5rem 0 1rem; padding: 0 1rem 0 .5rem; min-height: 44px; background: var(--hero); color: var(--accent); }

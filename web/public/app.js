@@ -377,7 +377,7 @@ function billItem(d) {
     !viewOnly() && h('button', { class: d.paidOn ? 'small' : 'small pay', onclick: () => togglePaid(d), 'aria-label': `${d.paidOn ? 'Undo payment for' : 'Mark as paid:'} ${d.name}` }, d.paidOn ? 'Undo' : 'Paid')],
   bill && (() => billForm(bill)), late);
   li.classList.add('bill');
-  if (picked(bill?.data.icon)) li.querySelector('.what button').prepend(icon(bill.data.icon));
+  if (picked(bill?.data.icon)) li.querySelector('.what').firstChild.prepend(icon(bill.data.icon));
   return flash(li, store.records().find(r => r.id === (d.paymentId || d.billId)));
 }
 
