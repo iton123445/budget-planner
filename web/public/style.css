@@ -203,3 +203,5 @@ input.switch:checked { background: var(--accent); border-color: var(--accent); }
 /* Wide content wraps inside its card or form instead of stretching it past the screen. */
 .hero, .col, .notice, .segments, form, label { min-width: 0; } .hero, .col, form, label:not(.check, .chip, .segments label) { grid-template-columns: minmax(0, 1fr); }
 .tools { margin: .75rem 0 1rem; } .slim label { min-height: 44px; font-size: .9375rem; white-space: nowrap; } .slim legend { font-size: .875rem; color: var(--muted); margin-bottom: .25rem; }
+.past { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; margin: .5rem 0 1.25rem; padding: 1rem; border: 1px solid var(--line); border-radius: 20px; background: var(--panel); } .past p { margin: 0; display: grid; gap: .125rem; } .past small { color: var(--muted); font-size: .9375rem; }
+.past.editing { position: sticky; top: .5rem; z-index: 1; background: var(--warn-bg); border-color: var(--warn); } .past.editing small { color: var(--ink); } .past .buttons button { min-height: 44px; }

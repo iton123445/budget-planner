@@ -226,6 +226,9 @@ private fun NoteBar(data: SnackbarData) {
     }
 }
 
+/** True in an earlier month that only shows what happened, until someone chooses to edit it. */
+private val LocalViewOnly = compositionLocalOf { false }
+
 /** What every screen can do. Each change says what happened. */
 class Actions(val open: (Form) -> Unit, val go: (String) -> Unit, private val month: () -> String, private val setMonth: (String) -> Unit, val backup: () -> Unit, val restore: () -> Unit, val clear: (String?) -> Unit,
               private val show: (String, Int, Tone, (() -> Unit)?) -> Unit) {
@@ -305,6 +308,9 @@ private fun Planner(state: State, status: SyncStatus, greet: Boolean, greeted: (
     val money = remember(records) { Money(records) }
     var tab by rememberSaveable { mutableStateOf("Home") }
     var month by rememberSaveable { mutableStateOf(monthOf(today())) }
+    // The earlier month being changed. Leaving that month ends it.
+    var editing by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(month) { if (editing != month) editing = "" }
     // Screens visited, as "tab month", so Back returns to them. Each also keeps how far it was scrolled.
     var trail by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var cameFrom by rememberSaveable { mutableStateOf("") }
@@ -398,13 +404,16 @@ private fun Planner(state: State, status: SyncStatus, greet: Boolean, greeted: (
             if (cameFrom.isNotEmpty()) TextButton({ back() }, Modifier.padding(start = 8.dp)) {
                 Icon(painterResource(R.drawable.ic_chevron_left), null, Modifier.size(20.dp)); Spacer(Modifier.width(4.dp)); Text("Back to $cameFrom", fontWeight = FontWeight.SemiBold)
             }
+            if (editing == month && month < monthOf(today()) && tab != "Settings") PastBar(month, true, { editing = "" }, { actions.showMonth(monthOf(today())) }, Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
             AnimatedContent(tab to month, Modifier.fillMaxSize(), transitionSpec = {
                 val side = targetState.second.compareTo(initialState.second)
                 if (side == 0) fadeIn() togetherWith fadeOut()
                 else (slideInHorizontally { if (side > 0) it / 4 else -it / 4 } + fadeIn()) togetherWith (slideOutHorizontally { if (side > 0) -it / 4 else it / 4 } + fadeOut())
             }, label = "screen") { (shown, m) ->
-                places.SaveableStateProvider("$shown $m") {
+                val viewOnly = m < monthOf(today()) && editing != m && shown != "Settings"
+                CompositionLocalProvider(LocalViewOnly provides viewOnly) { places.SaveableStateProvider("$shown $m") {
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp, 12.dp, 20.dp, 32.dp)) {
+                    if (viewOnly) item("past") { PastBar(m, false, { editing = m }, { actions.showMonth(monthOf(today())) }, Modifier.padding(bottom = 16.dp)) }
                     when (shown) {
                         "Home" -> home(records, m, money, actions)
                         "Bills" -> bills(records, m, money, actions)
@@ -413,7 +422,7 @@ private fun Planner(state: State, status: SyncStatus, greet: Boolean, greeted: (
                         else -> settings(records, state.pending.size, state.user, money, actions) { scope.launch { Store.logout() }; android.widget.Toast.makeText(context, "You\u2019re logged out.", android.widget.Toast.LENGTH_SHORT).show() }
                     }
                 }
-                }
+                } }
             }
         }
     }
@@ -459,9 +468,22 @@ private fun MonthPicker(records: List<Record>, month: String, close: () -> Unit,
 
 /* ---------- pieces ---------- */
 @Composable
+private fun PastBar(month: String, editing: Boolean, edit: (Boolean) -> Unit, back: () -> Unit, modifier: Modifier = Modifier) {
+    val p = LocalPalette.current
+    val now = monthOf(today())
+    Column(modifier.fillMaxWidth().background(if (editing) p.warnBg else p.panel, RoundedCornerShape(20.dp)).border(1.dp, if (editing) p.warn else p.line, RoundedCornerShape(20.dp)).padding(16.dp), Arrangement.spacedBy(10.dp)) {
+        Column {
+            Text(if (editing) "You\u2019re editing ${monthName(month)}" else "You\u2019re viewing ${monthName(month)}", fontWeight = FontWeight.Bold)
+            Text(if (editing) "The current month is ${monthName(now)}." else "View only, so nothing changes by mistake.", fontSize = 15.sp, lineHeight = 21.sp)
+        }
+        ButtonPair(if (editing) "Done editing" else "Edit ${shortMonth(month)} ${month.take(4)}", { edit(!editing) }, "Back to ${shortMonth(now)} ${now.take(4)}", back)
+    }
+}
+
+@Composable
 private fun Title(text: String, action: String? = null, onAction: () -> Unit = {}) = Row(Modifier.fillMaxWidth().padding(top = 28.dp, bottom = 4.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
     Text(text, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-    if (action != null) TextButton(onAction) { Icon(painterResource(R.drawable.ic_plus), null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text(action) }
+    if (action != null && !LocalViewOnly.current) TextButton(onAction) { Icon(painterResource(R.drawable.ic_plus), null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text(action) }
 }
 
 private fun totalOf(dues: List<Due>, money: Money) = "${money(dues.sumOf { it.cents })} in total for ${plural(dues.size, "bill")}."
@@ -491,7 +513,8 @@ private fun DateTile(date: String, late: Boolean) {
 @Composable
 private fun Entry(modifier: Modifier, tile: @Composable () -> Unit, title: String, sub: String?, amount: String, color: Color, subColor: Color = LocalPalette.current.muted,
                   onClick: (() -> Unit)? = null, icon: Int? = null, button: (@Composable () -> Unit)? = null) {
-    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).then(if (onClick != null) Modifier.clickable(onClickLabel = "Edit $title", onClick = onClick) else Modifier)
+    val edit = onClick.takeUnless { LocalViewOnly.current }
+    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).then(if (edit != null) Modifier.clickable(onClickLabel = "Edit $title", onClick = edit) else Modifier)
         .padding(vertical = 10.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
         tile()
         Column(Modifier.weight(1f)) {
@@ -510,6 +533,7 @@ private fun Entry(modifier: Modifier, tile: @Composable () -> Unit, title: Strin
 
 @Composable
 private fun SmallButton(text: String, description: String, good: Boolean = true, enabled: Boolean = true, onClick: () -> Unit) {
+    if (LocalViewOnly.current) return
     val p = LocalPalette.current
     Button(onClick, Modifier.semantics { contentDescription = description }, enabled, contentPadding = PaddingValues(horizontal = 16.dp),
         colors = ButtonDefaults.buttonColors(if (good) p.goodBg else p.line, if (good) p.good else p.ink)) { Text(text) }
@@ -639,6 +663,7 @@ private fun LazyListScope.home(records: List<Record>, month: String, money: Mone
         }
     }
     item("quick") {
+        if (LocalViewOnly.current) return@item
         var amount by rememberSaveable { mutableStateOf("") }
         var category by rememberSaveable { mutableStateOf(categories(records).first()) }
         var bad by remember { mutableStateOf(false) }
@@ -843,7 +868,7 @@ private fun LazyListScope.savings(records: List<Record>, month: String, money: M
         Hero(p.tile) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Saved so far", Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                TextButton({ actions.open(Form.Plan) }) { Text("Edit plan") }
+                if (!LocalViewOnly.current) TextButton({ actions.open(Form.Plan) }) { Text("Edit plan") }
             }
             BigNumber(total, money, p.ink)
             if (goal > 0) {
@@ -853,8 +878,10 @@ private fun LazyListScope.savings(records: List<Record>, month: String, money: M
             Text((if (goal > 0) "${maxOf(0, total * 100 / goal)}% of ${money(goal)}${if (goalName.isEmpty()) "" else " for $goalName"}." else "Set a goal to see your progress.") +
                 if (plan > 0) " You plan to save ${money(plan)} ${savingSchedule(records)?.let { scheduleText(it).replace("Every", "every") } ?: "each month"}${planDate(records, "savingsStart").let { if (it.isEmpty()) "" else " from ${fullDate(it)}" }}${planDate(records, "savingsEnd").let { if (it.isEmpty()) "" else " until ${fullDate(it)}" }}." else "")
             if (plan > 0) Text("${monthName(month)}: ${money(maxOf(0L, now.saved))} saved, ${money(now.reserve)} not saved yet.", fontWeight = FontWeight.SemiBold)
-            Button({ actions.open(Form.Saving(1)) }, Modifier.fillMaxWidth()) { Text("Move to savings") }
-            OutlinedButton({ actions.open(Form.Saving(-1)) }, Modifier.fillMaxWidth(), enabled = total > 0) { Text("Take from savings") }
+            if (!LocalViewOnly.current) {
+                Button({ actions.open(Form.Saving(1)) }, Modifier.fillMaxWidth()) { Text("Move to savings") }
+                OutlinedButton({ actions.open(Form.Saving(-1)) }, Modifier.fillMaxWidth(), enabled = total > 0) { Text("Take from savings") }
+            }
         }
     }
     item("title") { Title("History") }
@@ -862,7 +889,7 @@ private fun LazyListScope.savings(records: List<Record>, month: String, money: M
     items(list, { it.id }) { r ->
         val p = LocalPalette.current
         Entry(Modifier.animateItem(), { IconTile(R.drawable.ic_piggy_bank, r.cents > 0) }, if (r.cents < 0) "Taken out" else if (r.flag("leftover")) "Month\u2019s leftover" else "Saved", dayName(r.date),
-            money.signed(r.cents), if (r.cents > 0) p.good else p.warn, button = { TextButton({ actions.delete(r, "Savings entry deleted.") }) { Text("Delete", color = p.warn) } })
+            money.signed(r.cents), if (r.cents > 0) p.good else p.warn, button = { if (!LocalViewOnly.current) TextButton({ actions.delete(r, "Savings entry deleted.") }) { Text("Delete", color = p.warn) } })
     }
 }
 

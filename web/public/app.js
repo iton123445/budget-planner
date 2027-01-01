@@ -13,6 +13,11 @@ const ICON_CHOICES = { 'paw-print': 'Pets', 'graduation-cap': 'School', 'book-op
 const picked = name => typeof name === 'string' && Object.hasOwn(ICON_CHOICES, name) ? name : '';
 const categoryIcon = c => { const { icons } = settings(); return (Object.hasOwn(icons, c) && picked(icons[c])) || (Object.hasOwn(CATEGORY_ICONS, c) ? CATEGORY_ICONS[c] : 'tag'); };
 let tab = 'Home', month = monthOf(today()), ready = null, loadError = '', enter = '';
+// Earlier months only show what happened, until someone chooses to edit one. That lasts while they stay in that month.
+let editing = '';
+const MONTH_TABS = ['Home', 'Bills', 'Money', 'Savings'];
+const isPast = () => month < monthOf(today()) && MONTH_TABS.includes(tab);
+const viewOnly = () => isPast() && editing !== month;
 // Animations follow the device unless chosen in Settings. The choice stays on this device.
 const systemCalm = matchMedia('(prefers-reduced-motion: reduce)');
 const motion = () => localStorage.getItem('budget-motion') || 'device';
@@ -348,7 +353,7 @@ function togglePaid(d) {
 /* ---------- screens ---------- */
 function item(tile, title, sub, right, onEdit, warn) {
   return h('li', {}, tile,
-    h('div', { class: 'what' }, onEdit ? h('button', { onclick: onEdit, 'aria-label': `Edit ${title}` }, title) : h('strong', {}, title),
+    h('div', { class: 'what' }, onEdit && !viewOnly() ? h('button', { onclick: onEdit, 'aria-label': `Edit ${title}` }, title) : h('strong', {}, title),
       sub && h('small', { class: warn ? 'warn' : '' }, sub)),
     h('div', { class: 'end' }, right));
 }
@@ -365,11 +370,11 @@ function section(title, items, empty, action, note, tools) {
   return h('section', {}, h('div', { class: 'row' }, h('h2', {}, title), action), note && h('p', { class: 'total' }, note), tools,
     items.length ? h('ul', { class: 'list' }, items) : h('p', { class: 'empty' }, empty));
 }
-const addButton = (text, onclick) => h('button', { class: 'plain', onclick }, icon('plus'), text);
+const addButton = (text, onclick) => !viewOnly() && h('button', { class: 'plain', onclick }, icon('plus'), text);
 function billItem(d) {
   const bill = store.records().find(r => r.id === d.billId && !r.deleted), late = !d.paidOn && d.due < today();
   const li = item(d.paidOn ? iconTile('check', 'good') : dateTile(d.due, late), d.name, dueText(d), [amountText(money(d.cents), d.paidOn ? 'good' : late ? 'warn' : ''),
-    h('button', { class: d.paidOn ? 'small' : 'small pay', onclick: () => togglePaid(d), 'aria-label': `${d.paidOn ? 'Undo payment for' : 'Mark as paid:'} ${d.name}` }, d.paidOn ? 'Undo' : 'Paid')],
+    !viewOnly() && h('button', { class: d.paidOn ? 'small' : 'small pay', onclick: () => togglePaid(d), 'aria-label': `${d.paidOn ? 'Undo payment for' : 'Mark as paid:'} ${d.name}` }, d.paidOn ? 'Undo' : 'Paid')],
   bill && (() => billForm(bill)), late);
   li.classList.add('bill');
   if (picked(bill?.data.icon)) li.querySelector('.what button').prepend(icon(bill.data.icon));
@@ -454,7 +459,7 @@ function Home(all) {
       h('div', { class: 'legend' }, legend('bills', 'Bills', s.bills, 'Bills', s.unpaid ? (s.unpaid === s.bills ? 'Not paid yet' : `${money(s.unpaid)} unpaid`) : s.bills ? 'All paid' : ''), legend('savings', 'Savings', saved, 'Savings', toSave), legend('spent', 'Spent', s.spent, 'Money'), legend('left', 'Free', Math.max(0, s.free))),
       s.expected > 0 && h('p', { class: 'muted' }, `${money(s.expected)} more is expected this month. It isn’t counted yet.`)),
     line && h('p', { class: 'cheer' }, icon('party-popper'), h('span', {}, line)),
-    quick),
+    !viewOnly() && quick),
   h('div', { class: 'col' }, section('Bills to pay', coming.map(billItem), 'Nothing left to pay this month.', addButton('Add bill', () => billForm()), unpaidOf(coming)),
     later.length > 0 && h('button', { class: 'later', onclick: () => go('Bills', true) }, h('span', {}, h('strong', {}, 'Coming up later'), h('small', {}, totalOf(later))), icon('chevron-right')))];
 }
@@ -505,7 +510,7 @@ function Money(all) {
         h('p', { class: 'muted' }, `${plural(salary.count, 'payday')}: ${money(salary.received)} received, ${money(salary.expected)} still to come.`)),
       salaryChart(all)),
     section('Income', pay.map(r => flash(item(iconTile('arrow-down-left', r.data.received ? 'good' : ''), r.data.name, `${r.data.received ? 'Received' : 'Expected'} ${dayName(r.data.date)}`,
-      [r.data.received ? inOut(r.data.cents) : amountText(money(r.data.cents), 'muted'), !r.data.received && h('button', { class: 'small pay', disabled: r.data.date > today(), title: r.data.date > today() ? 'Not arrived yet' : '', onclick: () => receive(r) }, 'Received')], () => incomeForm(r)), r)),
+      [r.data.received ? inOut(r.data.cents) : amountText(money(r.data.cents), 'muted'), !r.data.received && !viewOnly() && h('button', { class: 'small pay', disabled: r.data.date > today(), title: r.data.date > today() ? 'Not arrived yet' : '', onclick: () => receive(r) }, 'Received')], () => incomeForm(r)), r)),
     'No income this month yet.', addButton('Add income', () => incomeForm())),
     totals.length > 0 && section('Spending by category', totals.map(([c, v]) => item(iconTile(categoryIcon(c)), c, '', amountText(money(v))))),
     section('Spending', spent.map(r => flash(item(iconTile(categoryIcon(r.data.category)), r.data.note || r.data.category, `${r.data.note ? r.data.category + ', ' : ''}${dayName(r.data.date)}`, inOut(-r.data.cents), () => expenseForm(r)), r)),
@@ -521,15 +526,15 @@ function Savings(all) {
   const s = settings(), now = summary(all, month), total = now.savingsTotal;
   const list = live(all, 'saving').sort((a, b) => b.data.date.localeCompare(a.data.date));
   return [
-    h('section', { class: 'hero' }, h('div', { class: 'row' }, h('h2', {}, 'Saved so far'), h('button', { class: 'plain', onclick: planForm }, 'Edit plan')),
+    h('section', { class: 'hero' }, h('div', { class: 'row' }, h('h2', {}, 'Saved so far'), !viewOnly() && h('button', { class: 'plain', onclick: planForm }, 'Edit plan')),
       h('p', { class: 'big num' }, money(total)),
       s.goalCents > 0 && goalBar(total / s.goalCents),
       h('p', { class: 'muted' }, s.goalCents > 0 ? `${Math.max(0, Math.floor(total / s.goalCents * 100))}% of ${money(s.goalCents)}${s.goalName ? ` for ${s.goalName}` : ''}.` : 'Set a goal to see your progress.',
         s.savingsPlan > 0 ? ` You plan to save ${money(s.savingsPlan)} ${s.savingsSchedule ? scheduleText(s.savingsSchedule).replace('Every', 'every') : 'each month'}${s.savingsStart ? ` from ${fullDate(s.savingsStart)}` : ''}${s.savingsEnd ? ` until ${fullDate(s.savingsEnd)}` : ''}.` : ''),
       s.savingsPlan > 0 && h('p', { class: 'total' }, `${monthName(month)}: ${money(Math.max(0, now.saved))} saved, ${money(now.reserve)} not saved yet.`),
-      h('div', { class: 'buttons stack' }, h('button', { class: 'main', onclick: () => savingForm(1) }, 'Move to savings'), h('button', { onclick: () => savingForm(-1), disabled: total <= 0 }, 'Take from savings'))),
+      !viewOnly() && h('div', { class: 'buttons stack' }, h('button', { class: 'main', onclick: () => savingForm(1) }, 'Move to savings'), h('button', { onclick: () => savingForm(-1), disabled: total <= 0 }, 'Take from savings'))),
     section('History', list.map(r => flash(item(iconTile('piggy-bank', r.data.cents > 0 ? 'good' : ''), r.data.cents < 0 ? 'Taken out' : r.data.leftover ? 'Month’s leftover' : 'Saved', `${dayName(r.data.date)}`,
-      [inOut(r.data.cents), h('button', { class: 'plain danger', 'aria-label': `Delete entry of ${money(r.data.cents)}`, onclick: () => removeWithUndo(r, 'Savings entry deleted.') }, 'Delete')]), r)), 'Nothing saved yet.')
+      [inOut(r.data.cents), !viewOnly() && h('button', { class: 'plain danger', 'aria-label': `Delete entry of ${money(r.data.cents)}`, onclick: () => removeWithUndo(r, 'Savings entry deleted.') }, 'Delete')]), r)), 'Nothing saved yet.')
   ];
 }
 const explain = err => err instanceof TypeError ? 'You seem to be offline. Try again when you’re connected.' : err.message;
@@ -800,7 +805,7 @@ const TABS = { Home, Bills, Money, Savings, Settings, People };
 const tabs = () => Object.keys(TABS).filter(t => t !== 'People' || store.user()?.owner);
 const showMonth = m => {
   if (m === month) return;
-  enter = m > month ? 'next' : 'prev'; month = m; places = {}; render();
+  enter = m > month ? 'next' : 'prev'; month = m; editing = ''; places = {}; render();
   const { received } = summary(store.records(), m);
   toast(`${m === monthOf(today()) ? 'Back to this month' : 'Now showing'}: ${monthName(m)}.${received > 0 ? ` ${money(received)} received.` : ' No money received.'}`, null, 'calendar', 'info');
 };
@@ -828,7 +833,7 @@ history.scrollRestoration = 'manual';
 function show(place) {
   if (place.tab === 'People') loadPeople();
   if (place.tab !== tab) enter = 'fade';
-  tab = place.tab; month = place.month || month; cameFrom = place.cameFrom || '';
+  tab = place.tab; month = place.month || month; if (month !== editing) editing = ''; cameFrom = place.cameFrom || '';
   render(); scrollTo(0, place.y || 0);
 }
 /** `shortcut`: opened from a card on another screen, so it starts at the top and offers a way back. */
@@ -846,6 +851,17 @@ addEventListener('popstate', e => {
   places[tab] = scrollY;
   show(e.state || { tab: 'Home' });
 });
+const shortMonthYear = m => new Date(m + '-01T00:00').toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+/** Says which month this is when it isn't the current one, and whether it can be changed. */
+function pastBar() {
+  const now = monthOf(today()), edit = on => () => { editing = on ? month : ''; render(); root.querySelector('.past .main')?.focus(); };
+  const back = h('button', { onclick: () => showMonth(now) }, `Back to ${shortMonthYear(now)}`);
+  return viewOnly()
+    ? h('section', { class: 'past', 'aria-label': 'Earlier month' }, h('p', {}, h('strong', {}, `You’re viewing ${monthName(month)}`), h('small', {}, 'View only, so nothing changes by mistake.')),
+      h('div', { class: 'buttons' }, h('button', { class: 'main', onclick: edit(true) }, `Edit ${shortMonthYear(month)}`), back))
+    : h('section', { class: 'past editing', 'aria-label': 'Earlier month' }, h('p', {}, h('strong', {}, `You’re editing ${monthName(month)}`), h('small', {}, `The current month is ${monthName(now)}.`)),
+      h('div', { class: 'buttons' }, h('button', { class: 'main', onclick: edit(false) }, 'Done editing'), back));
+}
 function render() {
   document.body.classList.toggle('in', store.loggedIn() && !store.status.loggedOut);
   if (!store.loggedIn() || store.status.loggedOut) {
@@ -863,6 +879,7 @@ function render() {
     tab === 'People' ? h('header', { class: 'row month' }, h('h1', {}, 'People')) : h('header', { class: 'row month' }, h('h1', {}, h('button', { class: 'pick', 'aria-label': `${monthName(month)}. Choose another month`, onclick: monthPicker }, monthName(month), icon('chevron-right'))), h('div', {}, h('button', { class: 'round', 'aria-label': 'Previous month', onclick: move(-1) }, icon('chevron-left')), h('button', { class: 'round', 'aria-label': 'Next month', disabled: month >= monthOf(today()), onclick: move(1) }, icon('chevron-right')))),
     store.status.text && h('p', { class: 'muted month', role: 'status' }, store.status.text),
     cameFrom && h('button', { class: 'back', onclick: () => history.back() }, icon('chevron-left'), `Back to ${cameFrom}`),
+    isPast() && pastBar(),
     h('main', { class: `${tab === 'Home' ? 'two' : 'one'} ${enter}` }, [tab === 'Home' && asking > 0 && h('section', { class: 'notice ask' }, h('div', { class: 'row' }, h('strong', {}, `${asking === 1 ? '1 person wants' : `${asking} people want`} to join`), h('button', { class: 'main', onclick: () => go('People', true) }, 'Review'))), ...TABS[tab](store.records())].filter(Boolean)),
     h('nav', { 'aria-label': 'Sections' }, h('img', { class: 'brand', src: '/icon.svg', alt: 'Budget planner' }), tabs().map(t => h('button', { 'aria-current': t === tab ? 'page' : null, onclick: () => go(t) }, icon(TAB_ICONS[t]), t, t === 'People' && asking > 0 && h('span', { class: 'badge', 'aria-label': `${asking} waiting` }, String(asking)))))].filter(Boolean));
   enter = '';
