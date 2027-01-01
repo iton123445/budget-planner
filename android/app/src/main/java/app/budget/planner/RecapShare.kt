@@ -50,12 +50,13 @@ fun drawShare(context: Context, r: Recap, count: Int, end: String, words: ShareW
         c.drawRoundRect(x, y, x + width, y + height, radius, radius, paint)
     }
     c.drawColor(context.getColor(R.color.brand))
-    listOf(GOLD, GREEN, 0xFFFF8468.toInt(), 0xFF9DB9FF.toInt()).forEachIndexed { k, color ->
+    val colors = listOf(GOLD, GREEN, 0xFFFF8468.toInt(), 0xFF9DB9FF.toInt())
+    for (k in 0 until 4) {
         for (i in 0 until 5) {
             c.save()
-            c.translate(660f + (i * 97 + k * 61) % 390, 60f + (i * 83 + k * 47) % 330)
+            c.translate(670f + i * 80 + (k * 37 + i * 23) % 50, 55f + k * 85 + (i * 53 + k * 29) % 60)
             c.rotate(Math.toDegrees(i * 1.3 + k).toFloat())
-            block(-11f, -17f, 22f, 34f, 7f, color)
+            block(-11f, -17f, 22f, 34f, 7f, colors[(i * 3 + k * 2 + k / 2) % 4])
             c.restore()
         }
     }

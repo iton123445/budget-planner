@@ -281,6 +281,15 @@ fun praise(r: Recap, count: Int, money: (Long) -> String): String {
     }
 }
 data class ShareWords(val label: String, val big: String, val line: String, val facts: List<String>)
+/** A recap without the parts someone chose to hide, so nothing built from it can show them. [hide] holds saved, received, paid, spent or left. */
+fun recapShown(full: Recap, hide: List<String>): Recap {
+    var r = full
+    if ("saved" in hide) r = r.copy(saved = 0, best = null, before = null, months = r.months.map { it.first to 0L })
+    if ("received" in hide) r = r.copy(received = 0)
+    if ("paid" in hide) r = r.copy(paid = 0, bills = 0, onTime = 0, finished = emptyList())
+    if ("spent" in hide) r = r.copy(spent = 0, top = null)
+    return r
+}
 /** The words on the picture people can share. Without [money] it shows no amounts at all. Names of bills and categories never appear. */
 fun shareWords(r: Recap, count: Int, money: ((Long) -> String)?): ShareWords {
     val part = if (r.received > 0) r.saved * 100 / r.received else 0
@@ -292,10 +301,10 @@ fun shareWords(r: Recap, count: Int, money: ((Long) -> String)?): ShareWords {
         r.saved > 0 -> Triple("I saved money in", "${r.months.count { it.second > 0 }} of $count", "months")
         r.bills > 0 && money != null -> Triple("I paid", money(r.paid), "in bills over $span")
         r.bills > 0 -> Triple("I paid", bills, "in $span")
-        else -> Triple("I started", "tracking", "my money")
+        else -> Triple("I\u2019m", "tracking", "my money")
     }
     val facts = mutableListOf<String>()
-    if (r.bills > 0) facts += if (r.onTime == r.bills) "$bills paid, all on time" else if (r.onTime > 0) "$bills paid, ${r.onTime} on time" else "$bills paid"
+    if (r.bills > 0) facts += if (r.bills == 1 && r.onTime == 1) "$bills paid on time" else if (r.onTime == r.bills) "$bills paid, all on time" else if (r.onTime > 0) "$bills paid, ${r.onTime} on time" else "$bills paid"
     if (r.finished.isNotEmpty()) facts += "${r.finished.size} payment ${if (r.finished.size == 1) "plan" else "plans"} finished"
     return ShareWords(label, big, line, facts)
 }

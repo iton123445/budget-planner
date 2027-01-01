@@ -11,12 +11,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -24,6 +26,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 fun spanName(count: Int) = if (count == 12) "1-year" else "$count-month"
@@ -35,15 +38,31 @@ fun monthYear(m: String) = "${shortMonth(m)} ${m.take(4)}"
 fun RecapSheet(form: Form.Recap, records: List<Record>, money: Money, close: () -> Unit) {
     val p = LocalPalette.current
     var count by rememberSaveable { mutableIntStateOf(form.count) }
-    val r = remember(records, count) { recap(records, form.end, count) }
-    var picked by remember(count) { mutableStateOf(r.best) }
+    val full = remember(records, count) { recap(records, form.end, count) }
+    val hide = settingList(records, "recapHide")
+    val r = remember(full, hide) { recapShown(full, hide) }
+    fun nothing(x: Recap) = x.received == 0L && x.paid == 0L && x.spent == 0L && x.saved == 0L
+    val empty = nothing(full)
+    var picked by remember(count, hide) { mutableStateOf(r.best) }
     var sharing by rememberSaveable { mutableStateOf(false) }
+    var choosing by rememberSaveable { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
     val rain = remember { Animatable(if (form.party) 0f else 1f) }
     LaunchedEffect(Unit) { rain.animateTo(1f, tween(2800, easing = LinearEasing)) }
     ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.nestedScroll(KeepSheetStill).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp), Arrangement.spacedBy(16.dp)) {
+        Box {
+        Column(Modifier.nestedScroll(KeepSheetStill).verticalScroll(scroll).padding(horizontal = 24.dp).padding(bottom = 24.dp), Arrangement.spacedBy(16.dp)) {
             if (sharing) {
                 ShareRecap(r, count, form.end, money) { sharing = false }
+                return@Column
+            }
+            if (choosing) {
+                Text("Choose what to show", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("This is only for your recap and its picture. Your entries stay the same.", color = p.muted)
+                for ((part, name) in listOf("saved" to "Savings", "received" to "Received", "paid" to "Bills paid", "spent" to "Spent", "left" to "Left over"))
+                    Toggle(name, part !in hide) { on -> Store.put("settings", "settings", data = withList(records, "recapHide", if (on) hide - part else hide + part)) }
+                Button({ choosing = false }, Modifier.fillMaxWidth().height(52.dp)) { Text("Show my recap") }
                 return@Column
             }
             Text(if (count == 12) "Your last year" else "Your last $count months", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
@@ -62,21 +81,29 @@ fun RecapSheet(form: Form.Recap, records: List<Record>, money: Money, close: () 
                     }
                 }.padding(24.dp), Arrangement.spacedBy(10.dp)) {
                     Text("${monthYear(r.months.first().first)} to ${monthYear(form.end)}" + if (form.end == monthOf(today())) ", so far" else "", fontSize = 15.sp)
-                    val (title, cents) = if (r.saved > 0) "You saved" to r.saved else if (r.paid > 0) "You paid in bills" to r.paid else "You received" to r.received
+                    val (title, cents) = when {
+                        r.saved > 0 -> "You saved" to r.saved
+                        r.paid > 0 -> "You paid in bills" to r.paid
+                        r.received > 0 || empty -> "You received" to r.received
+                        r.spent > 0 -> "You spent" to r.spent
+                        else -> "Well done" to null
+                    }
                     Column {
                         Text(title, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        CountUp(cents, money, deep.good)
+                        if (cents != null) CountUp(cents, money, deep.good)
                     }
-                    Text(praise(r, count) { money(it) })
+                    Text(if (!empty && nothing(r)) "You kept track of your money. Keep going!" else praise(r, count) { money(it) })
                 }
             }
-            if (r.received != 0L || r.paid != 0L || r.spent != 0L || r.saved != 0L) {
-                val left = r.received - r.paid - r.spent - r.saved
-                SameSize(2, 4) { i, size ->
-                    when (i) {
-                        0 -> Stat(R.drawable.ic_arrow_down_left, "Received", money(r.received), "", size)
-                        1 -> Stat(R.drawable.ic_receipt_text, "Bills paid", money(r.paid), if (r.bills > 0) plural(r.bills, "bill") else "", size)
-                        2 -> Stat(R.drawable.ic_shopping_bag, "Spent", money(r.spent), "", size)
+            if (!empty) TextButton({ choosing = true }, Modifier.align(Alignment.CenterHorizontally)) { Text("Choose what to show") }
+            if (!empty && hide.size < 5) {
+                val left = full.received - full.paid - full.spent - full.saved
+                val parts = listOf("received", "paid", "spent", "left") - hide.toSet()
+                SameSize(2, parts.size) { i, size ->
+                    when (parts[i]) {
+                        "received" -> Stat(R.drawable.ic_arrow_down_left, "Received", money(r.received), "", size)
+                        "paid" -> Stat(R.drawable.ic_receipt_text, "Bills paid", money(r.paid), if (r.bills > 0) plural(r.bills, "bill") else "", size)
+                        "spent" -> Stat(R.drawable.ic_shopping_bag, "Spent", money(r.spent), "", size)
                         else -> Stat(R.drawable.ic_wallet, if (left < 0) "Used from before" else "Left over", money(abs(left)), "", size)
                     }
                 }
@@ -104,10 +131,18 @@ fun RecapSheet(form: Form.Recap, records: List<Record>, money: Money, close: () 
                 if (r.onTime > 0) Win(R.drawable.ic_calendar, "${plural(r.onTime, "bill")} paid on time.")
                 r.top?.let { (name, cents) -> Win(categoryIcon(name, records), "Most of your spending was $name: ${money(cents)}.") }
             }
-            if (r.received != 0L || r.paid != 0L || r.spent != 0L || r.saved != 0L) ButtonPair("Share", { sharing = true }, "Done", close)
+            if (!empty) ButtonPair("Share", { sharing = true }, "Done", close)
             else Button(close, Modifier.fillMaxWidth().height(52.dp)) { Text("Done") }
         }
+        // There is more below: an arrow instead of a scroll bar.
+        val near = with(LocalDensity.current) { 40.dp.toPx() }
+        val more by remember { derivedStateOf { scroll.maxValue != Int.MAX_VALUE && scroll.maxValue - scroll.value > near } }
+        if (more) FilledIconButton({ scope.launch { scroll.animateScrollTo(scroll.value + scroll.viewportSize * 7 / 10) } }, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp).size(48.dp)) {
+            Icon(painterResource(R.drawable.ic_chevron_right), "Scroll down", Modifier.size(24.dp).rotate(90f))
+        }
+        }
     }
+    LaunchedEffect(sharing, choosing) { scroll.scrollTo(0) }
 }
 
 private fun savedText(m: String, saved: Long, money: Money) = "${monthName(m)}: ${money(abs(saved))} ${if (saved < 0) "taken out" else "saved"}"

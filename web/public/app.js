@@ -1,7 +1,7 @@
 import * as store from './store.js';
 import { makeBackup, readBackup } from './backup.js';
 import icons from './icons.js';
-import { summary, incomeFor, dueIncome, salaryFor, upcomingBills, savingDue, arrangeBills, recap, recapReady, praise, shareWords, billsFor, plans, cheer, usedMonths, clearing, REMIND, leftoverPrompt, parseCents, live, today, monthOf, addMonths, lastDay, daysBetween } from './calc.js';
+import { summary, incomeFor, dueIncome, salaryFor, upcomingBills, savingDue, arrangeBills, recap, recapReady, praise, shareWords, recapShown, billsFor, plans, cheer, usedMonths, clearing, REMIND, leftoverPrompt, parseCents, live, today, monthOf, addMonths, lastDay, daysBetween } from './calc.js';
 
 const root = document.getElementById('app'), dialog = document.getElementById('dialog');
 const CATEGORY_ICONS = { Food: 'utensils', Transport: 'bus', Shopping: 'shopping-bag', Health: 'heart-pulse', Fun: 'party-popper', Family: 'users', Other: 'ellipsis' };
@@ -46,7 +46,7 @@ function icon(name) {
   return svg;
 }
 
-const settings = () => ({ currency: 'USD', savingsPlan: 0, goalName: '', goalCents: 0, categories: [], hidden: [], order: [], icons: {}, remind: REMIND, ...live(store.records(), 'settings')[0]?.data });
+const settings = () => ({ currency: 'USD', savingsPlan: 0, goalName: '', goalCents: 0, categories: [], hidden: [], order: [], recapHide: [], icons: {}, remind: REMIND, ...live(store.records(), 'settings')[0]?.data });
 const money = cents => new Intl.NumberFormat(undefined, { style: 'currency', currency: settings().currency, currencyDisplay: 'narrowSymbol' }).format(cents / 100);
 const signed = cents => (cents > 0 ? '+' : cents < 0 ? '−' : '') + money(Math.abs(cents));
 /** The categories to choose from, in the user's own order. New ones come last. */
@@ -474,12 +474,12 @@ const seenRecap = end => store.put('rollover', { choice: 'skip' }, `recap:${end}
 function recapSheet(end, first, party = false) {
   const all = store.records(), now = monthOf(today()), box = h('div', { class: 'recap col tight' });
   const draw = (count, rain) => {
-    const r = recap(all, end, count), empty = !r.received && !r.paid && !r.spent && !r.saved;
-    const [title, cents] = r.saved > 0 ? ['You saved', r.saved] : r.paid > 0 ? ['You paid in bills', r.paid] : ['You received', r.received];
-    const big = h('p', { class: 'big num' }, money(cents)), top = Math.max(1, ...r.months.map(m => m.saved));
+    const full = recap(all, end, count), nothing = x => !x.received && !x.paid && !x.spent && !x.saved, empty = nothing(full);
+    const hide = settings().recapHide, r = recapShown(full, hide), left = r.left, see = part => !hide.includes(part);
+    const [title, cents] = r.saved > 0 ? ['You saved', r.saved] : r.paid > 0 ? ['You paid in bills', r.paid] : r.received > 0 || empty ? ['You received', r.received] : r.spent > 0 ? ['You spent', r.spent] : ['Well done', null];
+    const big = cents !== null && h('p', { class: 'big num' }, money(cents)), top = Math.max(1, ...r.months.map(m => m.saved));
     const said = h('p', { class: 'muted', role: 'status' }, r.best ? `Best month: ${monthName(r.best)}, ${money(r.months.find(m => m.month === r.best).saved)}.` : '');
     const stat = (name, label, value, note, tone = '') => h('div', { class: 'stat' }, iconTile(name, tone), h('span', { class: 'muted' }, label), h('strong', { class: 'num' }, value), note && h('small', {}, note));
-    const left = r.received - r.paid - r.spent - r.saved;
     const wins = [r.finished.length > 0 && ['check', `Fully paid: ${r.finished.join(', ')}.`], r.onTime > 0 && ['calendar', `${plural(r.onTime, 'bill')} paid on time.`],
       r.top && [categoryIcon(r.top.name), `Most of your spending was ${r.top.name}: ${money(r.top.cents)}.`]].filter(Boolean);
     const bits = rain && !calm() && h('div', { class: 'rain', 'aria-hidden': 'true' }, Array.from({ length: 24 }, (_, i) => {
@@ -490,9 +490,10 @@ function recapSheet(end, first, party = false) {
     box.replaceChildren(...[
       h('h2', { id: 'dialog-title' }, count === 12 ? 'Your last year' : `Your last ${count} months`),
       h('fieldset', { class: 'segments slim four' }, h('legend', { class: 'hide' }, 'How far back'), [3, 6, 9, 12].map(n => h('label', {}, h('input', { type: 'radio', name: 'span', value: n, checked: n === count, onchange: () => { draw(n); box.querySelector('input:checked').focus(); } }), n === 12 ? '1 year' : `${n} months`))),
-      h('section', { class: 'hero fine' }, bits, h('div', {}, h('p', { class: 'muted' }, `${shortMonthYear(r.months[0].month)} to ${shortMonthYear(end)}${end === now ? ', so far' : ''}`), h('h2', {}, title), big), h('p', {}, praise(r, count, money))),
-      !empty && h('div', { class: 'stats' }, stat('arrow-down-left', 'Received', money(r.received), '', 'good'), stat('receipt-text', 'Bills paid', money(r.paid), r.bills ? plural(r.bills, 'bill') : ''), stat('shopping-bag', 'Spent', money(r.spent)),
-        stat('wallet', left < 0 ? 'Used from before' : 'Left over', money(Math.abs(left)))),
+      h('section', { class: 'hero fine' }, bits, h('div', {}, h('p', { class: 'muted' }, `${shortMonthYear(r.months[0].month)} to ${shortMonthYear(end)}${end === now ? ', so far' : ''}`), h('h2', {}, title), big), h('p', {}, !empty && nothing(r) ? 'You kept track of your money. Keep going!' : praise(r, count, money))),
+      !empty && h('button', { class: 'plain small pick', onclick: () => pickView(count) }, icon('settings'), 'Choose what to show'),
+      !empty && hide.length < 5 && h('div', { class: 'stats' }, see('received') && stat('arrow-down-left', 'Received', money(r.received), '', 'good'), see('paid') && stat('receipt-text', 'Bills paid', money(r.paid), r.bills ? plural(r.bills, 'bill') : ''), see('spent') && stat('shopping-bag', 'Spent', money(r.spent)),
+        see('left') && stat('wallet', left < 0 ? 'Used from before' : 'Left over', money(Math.abs(left)))),
       r.best && h('section', { class: 'col tight' }, h('h2', {}, 'Saved each month'), h('div', { class: 'bars' }, r.months.map(m => {
         const bar = h('span', { class: m.month === r.best ? 'best' : '' }), name = `${monthName(m.month)}: ${money(Math.abs(m.saved))} ${m.saved < 0 ? 'taken out' : 'saved'}`;
         bar.style.height = `${Math.max(0, m.saved) / top * 100}%`;
@@ -509,7 +510,16 @@ function recapSheet(end, first, party = false) {
       };
       big.textContent = money(0);
       requestAnimationFrame(step);
+      setTimeout(() => { big.textContent = money(cents); }, 1200); // Also right when the browser pauses animations.
     }
+  };
+  const pickView = count => {
+    const row = ([part, name, what]) => h('label', { class: 'check between' }, h('span', { class: 'what' }, name, h('small', {}, what)), h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !settings().recapHide.includes(part),
+      onchange: e => store.put('settings', { ...settings(), recapHide: [...settings().recapHide.filter(x => x !== part), ...(e.target.checked ? [] : [part])] }, 'settings') }));
+    box.replaceChildren(h('h2', { id: 'dialog-title' }, 'Choose what to show'), h('p', { class: 'muted' }, 'This is only for your recap and its picture. Your entries stay the same.'),
+      h('div', {}, [['saved', 'Savings', 'Your total, the monthly bars and your best month'], ['received', 'Received', 'All the money you got'], ['paid', 'Bills paid', 'Bills, on-time payments and finished plans'], ['spent', 'Spent', 'Your spending and top category'], ['left', 'Left over', 'What was left after everything']].map(row)),
+      h('button', { class: 'main', onclick: () => draw(count, false) }, 'Show my recap'));
+    dialog.scrollTop = 0;
   };
   const shareView = (r, count) => {
     const canvas = h('canvas', { width: 1080, height: 1350, class: 'share-card', role: 'img' }), name = `budget-recap-${end}.png`;
@@ -541,7 +551,18 @@ function recapSheet(end, first, party = false) {
     paint(false);
   };
   draw(first, party);
-  dialog.replaceChildren(box);
+  const more = h('button', { type: 'button', class: 'more', 'aria-label': 'Scroll down', onclick: () => dialog.scrollBy({ top: dialog.clientHeight * .7, behavior: calm() ? 'auto' : 'smooth' }) }, icon('chevron-right'));
+  const check = () => { more.classList.toggle('gone', dialog.scrollHeight - dialog.clientHeight - dialog.scrollTop < 40); };
+  const watch = new ResizeObserver(check), stop = new AbortController();
+  // A tap on the dark area around the recap closes it.
+  dialog.addEventListener('click', e => {
+    const at = dialog.getBoundingClientRect();
+    if (e.target === dialog && (e.clientX < at.left || e.clientX > at.right || e.clientY < at.top || e.clientY > at.bottom)) dialog.close();
+  }, { signal: stop.signal });
+  dialog.addEventListener('scroll', check, { signal: stop.signal, passive: true });
+  dialog.addEventListener('close', () => { stop.abort(); watch.disconnect(); }, { signal: stop.signal });
+  watch.observe(box);
+  dialog.replaceChildren(box, h('div', { class: 'more-at' }, more));
   dialog.showModal();
   dialog.scrollTop = 0;
 }
@@ -556,9 +577,9 @@ async function drawShare(canvas, r, count, end, shown) {
   };
   const block = (x, y, width, height, radius, color) => { c.fillStyle = color; c.beginPath(); c.roundRect(x, y, width, height, radius); c.fill(); };
   c.fillStyle = '#10382b'; c.fillRect(0, 0, 1080, 1350);
-  ['#f6c044', '#3fcf8e', '#ff8468', '#9db9ff'].forEach((color, k) => { for (let i = 0; i < 5; i++) {
-    c.save(); c.translate(660 + (i * 97 + k * 61) % 390, 60 + (i * 83 + k * 47) % 330); c.rotate(i * 1.3 + k); block(-11, -17, 22, 34, 7, color); c.restore();
-  } });
+  for (let k = 0; k < 4; k++) for (let i = 0; i < 5; i++) {
+    c.save(); c.translate(670 + i * 80 + (k * 37 + i * 23) % 50, 55 + k * 85 + (i * 53 + k * 29) % 60); c.rotate(i * 1.3 + k); block(-11, -17, 22, 34, 7, ['#f6c044', '#3fcf8e', '#ff8468', '#9db9ff'][(i * 3 + k * 2 + (k >> 1)) % 4]); c.restore();
+  }
   c.save(); c.translate(90, 90); c.scale(1.6, 1.6); LOGO.forEach(([, d], i) => { c.fillStyle = ['#ffffff', '#f6c044', '#3fcf8e'][i]; c.fill(new Path2D(d)); }); c.restore();
   text('Budget planner', 200, 148, 40, 700, '#ffffff', 420);
   text(`My ${spanName(count)} recap`, 90, 330, 56, 800, '#ffffff', 540);

@@ -37,6 +37,10 @@ class CalcTest {
                 }
                 assertEquals(name, want.getValue("is").toString(), got.toString())
                 assertEquals(name, want.text("praise"), praise(r, want.getValue("count").jsonPrimitive.int) { "$it" })
+                val none = recapShown(r, listOf("saved", "received", "paid", "spent"))
+                assertEquals(name, listOf(0L, 0L, 0L, 0L), listOf(none.saved, none.received, none.paid, none.spent))
+                assertTrue(name, none.best == null && none.top == null && none.before == null && none.finished.isEmpty() && none.months.all { it.second == 0L })
+                assertEquals(name, r, recapShown(r, emptyList()))
                 val words = listOf(shareWords(r, want.getValue("count").jsonPrimitive.int, null), shareWords(r, want.getValue("count").jsonPrimitive.int) { "$it" })
                 assertEquals(name, want.getValue("share").jsonArray.map { w -> w.jsonObject.let { o -> ShareWords(o.text("label"), o.text("big"), o.text("line"), o.getValue("facts").jsonArray.map { it.jsonPrimitive.content }) } }, words)
             }

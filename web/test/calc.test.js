@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { summary, reminders, leftoverPrompt, parseCents, paydayReminders, dueIncome, salaryFor, upcomingBills, plans, cheer, clearing, savingDue, arrangeBills, recap, recapReady, praise, shareWords } from '../public/calc.js';
+import { summary, reminders, leftoverPrompt, parseCents, paydayReminders, dueIncome, salaryFor, upcomingBills, plans, cheer, clearing, savingDue, arrangeBills, recap, recapReady, praise, shareWords, recapShown } from '../public/calc.js';
 
 const cases = JSON.parse(readFileSync(new URL('../../shared/cases.json', import.meta.url)));
 for (const c of cases) test(c.name, () => {
@@ -82,4 +82,14 @@ test('the share picture hides amounts unless asked', () => {
   assert.equal(shareWords({ ...r, received: 0 }, 3).big, '1 of 3');
   assert.equal(shareWords({ ...r, saved: 0 }, 3).big, '3 bills');
   assert.equal(shareWords({ ...r, saved: 0, bills: 0, onTime: 0 }, 3).big, 'tracking');
+});
+
+test('hidden parts of a recap are gone everywhere', () => {
+  const r = { received: 70001, paid: 20002, spent: 10003, saved: 30004, bills: 2, onTime: 1, finished: ['Phone'], best: '2026-12', before: 5, top: { name: 'Food', cents: 10003 }, months: [{ month: '2026-12', saved: 30004 }] };
+  assert.deepEqual(recapShown(r, []), { ...r, left: 9992 });
+  for (const [part, secrets] of Object.entries({ saved: ['30004'], received: ['70001'], paid: ['20002', 'Phone'], spent: ['10003', 'Food'], left: ['9992'] })) {
+    const shown = recapShown(r, [part]), words = JSON.stringify([shown, praise(shown, 3, String), shareWords(shown, 3, String)]);
+    for (const secret of secrets) assert.ok(!words.includes(secret), `${part}: ${secret}`);
+  }
+  assert.ok(!shareWords(recapShown(r, ['received']), 3).big.includes('%'));
 });
