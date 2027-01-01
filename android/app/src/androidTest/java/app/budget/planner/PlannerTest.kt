@@ -106,6 +106,7 @@ class PlannerTest {
         waitFor(hasText("This month"))
         picture("months")
         app.onNodeWithText("This month").performClick()
+        openTab("Settings")
         app.onNodeWithText("Every", substring = true).performClick()
         waitFor(hasText("Edit salary days"))
         picture("salary-days")
