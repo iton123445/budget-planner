@@ -207,9 +207,34 @@ test('removing someone deletes their data and nothing else', async () => {
 });
 
 test('password guessing is slowed down', async () => {
-  for (let i = 0; i < 10; i++) assert.equal((await call('/api/login', { key: 'd'.repeat(64) }, { ip: '9.9.9.9' })).status, 401);
+  for (let i = 0; i < 10; i++) assert.equal((await call('/api/login', { name: 'guess' + i, key: 'd'.repeat(64) }, { ip: '9.9.9.9' })).status, 401);
   assert.equal((await call('/api/login', { key: KEY }, { ip: '9.9.9.9' })).status, 429);
   assert.equal((await call('/api/login', { key: KEY }, { ip: '8.8.8.8' })).status, 200);
+});
+
+test('wrong passwords lock a username for longer and longer', async () => {
+  const ip = '7.7.7.7', wrong = (from = ip) => call('/api/login', { name: 'boss', key: 'd'.repeat(64) }, { ip: from }), right = (from = ip) => call('/api/login', { name: 'boss', key: KEY }, { ip: from });
+  const later = () => env.DB.prepare('UPDATE locks SET until = 0').run();
+  const waits = [];
+  for (let i = 0; i < 9; i++) { const r = await wrong(); assert.equal(r.status, 401); waits.push(r.body.retryAfter ?? 0); await later(); await env.DB.prepare('DELETE FROM attempts').run(); }
+  assert.deepEqual(waits, [0, 0, 30, 120, 600, 1800, 3600, 7200, 7200]);
+  const last = await wrong();
+  assert.match(last.body.error, /not right\. You can try again in 2 hours\.$/);
+  // While locked, even the right password has to wait, but other connections are not locked out.
+  assert.deepEqual([(await right()).status, (await right('7.7.7.8')).status], [429, 200]);
+  await later();
+  assert.equal((await right()).status, 200);
+  assert.equal((await wrong()).body.retryAfter, undefined); // Starts over after logging in.
+  // Many tries at the same moment count one by one.
+  const burst = await Promise.all(Array.from({ length: 8 }, () => wrong('7.7.7.9')));
+  assert.equal(burst.filter(r => r.status === 401).length, 3);
+  // Guessing from many places locks the username as well.
+  await env.DB.prepare('DELETE FROM locks').run();
+  for (let i = 0; i < 30; i++) await wrong('6.6.6.' + i);
+  assert.equal((await right('5.5.5.1')).status, 429);
+  // The setup code lets the owner back in at once.
+  assert.equal((await call('/api/reset', { code: 'test-setup-code', key: KEY, salt: SALT }, { ip: '5.5.5.2' })).status, 200);
+  assert.equal((await right('5.5.5.1')).status, 200);
 });
 
 test('a planner from before accounts keeps its login and entries', async () => {

@@ -1,5 +1,18 @@
 package app.budget.planner
 
+import androidx.compose.animation.core.animateOffsetAsState
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -41,6 +54,7 @@ sealed interface Form {
     data class Payday(val record: Record?) : Form
     data class Saving(val sign: Int) : Form
     data object Plan : Form
+    data object Arrange : Form
     data class Category(val existing: String? = null) : Form
 }
 const val BAD_AMOUNT = "Enter an amount above zero, like 1,500 or 99.50."
@@ -132,6 +146,52 @@ private fun Sheet(title: String, close: () -> Unit, save: () -> String?, saveTex
             problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Button({ problem = save(); if (problem == null) close() }, Modifier.fillMaxWidth().height(52.dp)) { Text(saveText) }
             if (delete != null) TextButton({ delete(); close() }, Modifier.fillMaxWidth()) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+        }
+    }
+}
+
+/** The same tiles as on Home, to drag into another order after holding one. */
+@Composable
+private fun ArrangeTiles(order: List<String>, records: List<Record>, change: (List<String>) -> Unit) {
+    val p = LocalPalette.current
+    val touch = LocalHapticFeedback.current
+    val now by rememberUpdatedState(order)
+    val set by rememberUpdatedState(change)
+    var held by remember { mutableStateOf<String?>(null) }
+    var at by remember { mutableStateOf(Offset.Zero) }
+    fun move(name: String, to: Int) { if (to in now.indices && to != now.indexOf(name)) set((now - name).toMutableList().apply { add(to, name) }) }
+    BoxWithConstraints(Modifier.fillMaxWidth().height(72.dp * ((order.size + 2) / 3))) {
+        val density = LocalDensity.current
+        val gap = with(density) { 8.dp.toPx() }
+        val tall = with(density) { 64.dp.toPx() }
+        val wide = (constraints.maxWidth - 2 * gap) / 3
+        fun slot(i: Int) = Offset(i % 3 * (wide + gap), i / 3 * (tall + gap))
+        order.forEachIndexed { i, name ->
+            key(name) {
+                val home by animateOffsetAsState(slot(i), label = "slot")
+                val on = held == name
+                Surface(Modifier.zIndex(if (on) 1f else 0f).offset { (if (on) at else home).let { IntOffset(it.x.roundToInt(), it.y.roundToInt()) } }
+                    .size(with(density) { wide.toDp() }, 64.dp).testTag("arrange-$name")
+                    .pointerInput(name, wide) {
+                        detectDragGesturesAfterLongPress({ at = slot(now.indexOf(name)); held = name; touch.performHapticFeedback(HapticFeedbackType.LongPress) }, { held = null }, { held = null }) { event, by ->
+                            event.consume()
+                            at += by
+                            val column = ((at.x + wide / 2) / (wide + gap)).toInt().coerceIn(0, 2)
+                            val row = ((at.y + tall / 2) / (tall + gap)).toInt().coerceAtLeast(0)
+                            move(name, (row * 3 + column).coerceAtMost(now.lastIndex))
+                        }
+                    }
+                    .semantics {
+                        stateDescription = "Number ${i + 1} of ${order.size}"
+                        customActions = listOf(CustomAccessibilityAction("Move earlier") { move(name, i - 1); true }, CustomAccessibilityAction("Move later") { move(name, i + 1); true })
+                    },
+                    RoundedCornerShape(16.dp), if (on) p.goodBg else p.panel, p.ink, shadowElevation = if (on) 8.dp else 0.dp, border = BorderStroke(1.dp, if (on) p.accent else p.line)) {
+                    Column(Modifier.padding(4.dp), Arrangement.spacedBy(4.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+                        Icon(painterResource(categoryIcon(name, records)), null, Modifier.size(20.dp))
+                        Text(name, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
         }
     }
 }
@@ -331,6 +391,16 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
             }, if (existing != null) "Save" else "Add") {
                 if (existing == null) Field("Name", name, tooLong = 24) { name = it }
                 IconPicker(icon) { icon = it }
+            }
+        }
+        Form.Arrange -> {
+            var order by rememberSaveable { mutableStateOf(categories(records)) }
+            Sheet("Arrange categories", close, {
+                actions.save("settings", "settings", "Your categories are in their new order.", R.drawable.ic_tag, withList(records, "order", order))
+                null
+            }) {
+                Text("Hold one, then drag it where you want it. The first one is picked for you on Home.", color = LocalPalette.current.muted)
+                ArrangeTiles(order, records) { order = it }
             }
         }
         Form.Plan -> {

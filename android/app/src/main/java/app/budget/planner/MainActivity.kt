@@ -72,7 +72,11 @@ class MainActivity : ComponentActivity() {
 
 /** "categories" are the user's own, "hidden" the usual ones they removed. */
 fun settingList(records: List<Record>, key: String) = (records.live("settings").firstOrNull()?.data?.get(key) as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
-fun categories(records: List<Record>) = CATEGORIES.keys.toList() - settingList(records, "hidden").toSet() + settingList(records, "categories")
+/** The categories to choose from, in the user's own order. New ones come last. */
+fun categories(records: List<Record>): List<String> {
+    val order = settingList(records, "order")
+    return (CATEGORIES.keys.toList() - settingList(records, "hidden").toSet() + settingList(records, "categories")).sortedBy { order.indexOf(it).let { i -> if (i < 0) order.size else i } }
+}
 /** Icons to pick for a category or bill, with the names read out for them. The website has the same ones. */
 val ICONS = linkedMapOf(
     "paw-print" to ("Pets" to R.drawable.ic_paw_print), "graduation-cap" to ("School" to R.drawable.ic_graduation_cap), "book-open" to ("Books" to R.drawable.ic_book_open), "car" to ("Car" to R.drawable.ic_car), "fuel" to ("Fuel" to R.drawable.ic_fuel),
@@ -158,13 +162,24 @@ private fun Login(state: State, status: SyncStatus, loggingIn: () -> Unit) {
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     var typing by remember { mutableStateOf(false) }
-    val canSubmit = !busy && site.isNotBlank() && name.isNotBlank() && password.isNotEmpty()
+    // After too many wrong passwords: the username that has to wait, until when, and the seconds left.
+    var lockedName by rememberSaveable { mutableStateOf("") }
+    var lockedUntil by rememberSaveable { mutableStateOf(0L) }
+    var left by remember { mutableStateOf(0L) }
+    LaunchedEffect(lockedUntil) {
+        while (true) { left = (lockedUntil - System.currentTimeMillis() + 999) / 1000; if (left <= 0) break; delay(1000) }
+    }
+    val waiting = left > 0 && name.trim().lowercase() == lockedName
+    val canSubmit = !busy && !waiting && site.isNotBlank() && name.isNotBlank() && password.isNotEmpty()
     val submit: () -> Unit = {
         busy = true; problem = ""; loggingIn(); focus.clearFocus()
         scope.launch {
             try { Store.login(site, name.trim(), password) }
-            catch (e: ApiError) { problem = e.message!! }
-            catch (e: IOException) { problem = "The website could not be reached. Check the address and your connection." }
+            catch (e: ApiError) {
+                problem = e.message!!
+                if (e.wait > 0) { lockedName = name.trim().lowercase(); lockedUntil = System.currentTimeMillis() + e.wait * 1000L }
+            }
+            catch (e: IOException) { problem = "The planner could not be reached. Check your connection." }
             catch (e: IllegalArgumentException) { problem = "That website address doesn\u2019t look right." }
             busy = false
         }
@@ -172,8 +187,9 @@ private fun Login(state: State, status: SyncStatus, loggingIn: () -> Unit) {
     Column(Modifier.fillMaxSize().onFocusChanged { typing = it.hasFocus }.systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(16.dp, Alignment.CenterVertically)) {
         Logo(Modifier.align(Alignment.CenterHorizontally), still = typing)
         Text("Budget planner", Modifier.fillMaxWidth(), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-        Text(if (status.loggedOut) status.text else "Log in with your username and password from the website. New here? Open the website in a browser and ask for an account first.", Modifier.fillMaxWidth(), color = LocalPalette.current.muted, textAlign = TextAlign.Center)
-        OutlinedTextField(site, { site = it }, Modifier.fillMaxWidth().testTag("site"), label = { Text("Website address") }, singleLine = true, shape = RoundedCornerShape(12.dp),
+        Text(if (status.loggedOut) status.text else "Log in with your username and password.", Modifier.fillMaxWidth(), color = LocalPalette.current.muted, textAlign = TextAlign.Center)
+        // Only a build without its own website has to ask for one.
+        if (BuildConfig.SITE_URL.isEmpty()) OutlinedTextField(site, { site = it }, Modifier.fillMaxWidth().testTag("site"), label = { Text("Website address") }, singleLine = true, shape = RoundedCornerShape(12.dp),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next))
         OutlinedTextField(name, { name = it.take(30) }, Modifier.fillMaxWidth().testTag("name"), label = { Text("Username") }, singleLine = true, shape = RoundedCornerShape(12.dp),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Next))
@@ -181,7 +197,7 @@ private fun Login(state: State, status: SyncStatus, loggingIn: () -> Unit) {
             visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { if (canSubmit) submit() }))
         if (problem.isNotEmpty()) Text(problem, color = MaterialTheme.colorScheme.error)
-        Button(submit, Modifier.fillMaxWidth().height(52.dp), enabled = canSubmit) { Text(if (busy) "Logging in\u2026" else "Log in") }
+        Button(submit, Modifier.fillMaxWidth().height(52.dp), enabled = canSubmit) { Text(if (busy) "Logging in\u2026" else if (waiting) "Try again in " + (if (left >= 3600) "%d:%02d:%02d".format(java.util.Locale.ROOT, left / 3600, left / 60 % 60, left % 60) else "%d:%02d".format(java.util.Locale.ROOT, left / 60, left % 60)) else "Log in") }
         if (state.token != null) TextButton({ removing = true }, Modifier.fillMaxWidth()) { Text("Remove ${state.user?.name ?: "this account"} from this phone", color = MaterialTheme.colorScheme.error) }
     }
     if (removing) AlertDialog({ removing = false }, title = { Text("Remove this account from this phone?") },
@@ -636,7 +652,10 @@ private fun LazyListScope.home(records: List<Record>, month: String, money: Mone
             known = names
         }
         val focus = LocalFocusManager.current
-        Title("Log spending")
+        Row(Modifier.padding(top = 28.dp, bottom = 4.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Log spending", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            TextButton({ actions.open(Form.Arrange) }) { Text("Arrange") }
+        }
         CategoryChips(category, names, records, { actions.open(Form.Category()) }) { category = it }
         Row(Modifier.padding(top = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             OutlinedTextField(amount, { amount = it.take(15); bad = false }, Modifier.weight(1f).testTag("amount"), label = { Text("Amount") }, singleLine = true, isError = bad, shape = RoundedCornerShape(12.dp),
@@ -867,7 +886,12 @@ private fun LazyListScope.settings(records: List<Record>, pending: Int, user: Us
             }, Modifier.semantics { contentDescription = "Remove $name" }) { Text("Remove", color = LocalPalette.current.warn) }
         }))
     }
-    if (long) item("categories-more") { FilledTonalButton({ allCategories = !allCategories }, Modifier.animateItem().fillMaxWidth()) { Text(if (allCategories) "Show less" else "Show all ${names.size}") } }
+    if (names.size > 1) item("categories-more") {
+        SameSize(if (long) 2 else 1, if (long) 2 else 1) { i, size ->
+            if (i == 0) FilledTonalButton({ actions.open(Form.Arrange) }, size) { Text("Arrange") }
+            else FilledTonalButton({ allCategories = !allCategories }, size) { Text(if (allCategories) "Show less" else "Show all ${names.size}") }
+        }
+    }
     item("look") {
         var choosing by remember { mutableStateOf(false) }
         val context = LocalContext.current

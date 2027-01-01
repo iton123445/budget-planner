@@ -34,7 +34,7 @@ class PlannerTest {
     }
 
     @Test fun test1TrackAMonth() {
-        app.onNodeWithTag("site").performTextReplacement("http://10.0.2.2:8787")
+        app.onAllNodesWithTag("site").assertCountEquals(0)
         app.onNodeWithTag("name").performTextInput("tester")
         app.onNodeWithTag("password").performTextInput("local-test-only-1")
         app.onNodeWithText("Log in").performScrollTo()
@@ -99,6 +99,18 @@ class PlannerTest {
         app.onNode(hasText("Add") and hasClickAction() and hasAnyAncestor(isDialog())).performScrollTo().performClick()
         waitFor(hasText("Pets added to your categories", substring = true))
         gone("added to your categories")
+        // Hold the new one and drag it to the first place.
+        app.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Arrange"))
+        app.onNodeWithText("Arrange").performClick()
+        val first = app.onNodeWithTag("arrange-Food").fetchSemanticsNode().positionInRoot
+        val path = first - app.onNodeWithTag("arrange-Pets").fetchSemanticsNode().positionInRoot
+        app.onNodeWithTag("arrange-Pets").performTouchInput { down(center); advanceEventTime(1_000); repeat(10) { moveBy(path / 10f) }; up() }
+        picture("arrange")
+        app.onNodeWithText("Save").performScrollTo().performClick()
+        waitFor(hasText("in their new order", substring = true))
+        gone("in their new order")
+        val order = categories(Store.state.value.records.values.toList())
+        assertTrue("$order", order.take(2) == listOf("Pets", "Food"))
         app.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("amount"))
         app.onNodeWithTag("amount").performTextInput("5")
         app.onNodeWithText("Add").performClick()

@@ -26,7 +26,7 @@ data class State(
     val records: Map<String, Record> = emptyMap(), val pending: Set<String> = emptySet()
 )
 data class SyncStatus(val text: String = "", val loggedOut: Boolean = false)
-class ApiError(val status: Int, message: String) : Exception(message)
+class ApiError(val status: Int, message: String, val wait: Int = 0) : Exception(message)
 
 /** The browser does the same, so one password works in both. */
 fun stretch(password: String, salt: String): String {
@@ -186,7 +186,7 @@ object Store {
             val ok = http.responseCode in 200..299
             val text = (if (ok) http.inputStream else http.errorStream)?.use { it.readBytes().decodeToString() } ?: ""
             val out = try { json.parseToJsonElement(text) as? JsonObject } catch (e: IllegalArgumentException) { null }
-            if (!ok) throw ApiError(http.responseCode, out?.get("error")?.jsonPrimitive?.contentOrNull ?: "Something went wrong. Try again.")
+            if (!ok) throw ApiError(http.responseCode, out?.get("error")?.jsonPrimitive?.contentOrNull ?: "Something went wrong. Try again.", out?.get("retryAfter")?.jsonPrimitive?.intOrNull ?: 0)
             out ?: throw ApiError(0, "That address isn\u2019t a budget planner.")
         } finally { http.disconnect() }
     }

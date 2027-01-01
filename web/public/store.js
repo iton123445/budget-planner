@@ -93,7 +93,7 @@ export async function clear(make) {
 async function post(path, body) {
   const res = await fetch('/api/' + path, { method: 'POST', headers: { authorization: `Bearer ${state.token || ''}` }, body: JSON.stringify(body) });
   const out = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(out.error || 'Something went wrong. Try again.'), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(out.error || 'Something went wrong. Try again.'), { status: res.status, wait: out.retryAfter || 0 });
   return out;
 }
 

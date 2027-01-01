@@ -10,3 +10,5 @@ CREATE TABLE IF NOT EXISTS logins (token_hash TEXT PRIMARY KEY, user_id TEXT NOT
 -- Codes for choosing a new password.
 CREATE TABLE IF NOT EXISTS invites (code_hash TEXT PRIMARY KEY, user_id TEXT, expires_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS attempts (ip TEXT NOT NULL, at INTEGER NOT NULL);
+-- Wrong passwords in a row, for one username from one connection ("ip name") and from everywhere ("* name").
+CREATE TABLE IF NOT EXISTS locks (key TEXT PRIMARY KEY, fails INTEGER NOT NULL, until INTEGER NOT NULL, at INTEGER NOT NULL);

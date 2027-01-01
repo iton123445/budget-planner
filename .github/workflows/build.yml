@@ -30,8 +30,10 @@ jobs:
           KEYSTORE: ${{ secrets.KEYSTORE }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEYSTORE_FILE: ${{ runner.temp }}/budget.p12
+          SITE_URL: ${{ secrets.SITE_URL }}
         run: |
           test -n "$KEYSTORE" || { echo "The KEYSTORE secret is missing"; exit 1; }
+          test -n "$SITE_URL" || { echo "The SITE_URL secret is missing"; exit 1; }
           echo "$KEYSTORE" | base64 -d > "$KEYSTORE_FILE"
           gradle testDebugUnitTest assembleRelease
           rm "$KEYSTORE_FILE"
@@ -68,6 +70,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
+        env: { SITE_URL: "http://10.0.2.2:8787" }
         with:
           api-level: 34
           arch: x86_64

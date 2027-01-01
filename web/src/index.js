@@ -11,6 +11,27 @@ const sha256 = async text => hex(await crypto.subtle.digest('SHA-256', new TextE
 // Both sides are hashed first, so the comparison time says nothing about the secret.
 const same = async (a, b) => (await sha256(String(a))) === (await sha256(String(b)));
 
+// The 3rd wrong password in a row locks login for 30 seconds. Each one after that locks it for longer, up to 2 hours.
+const LOCKS = [0, 30, 120, 600, 1800, 3600, 7200].map(s => s * 1000), LOCK_MEMORY = 86400000;
+// Wrong tries from everywhere together lock a username too, but much later, so a stranger can't easily lock someone out.
+const FREE_TRIES = 2, FREE_TRIES_ANYWHERE = 29;
+const waitText = ms => { const s = Math.ceil(ms / 1000), [n, unit] = s < 60 ? [s, 'second'] : s < 3600 ? [Math.ceil(s / 60), 'minute'] : [Math.ceil(s / 3600), 'hour']; return `${n} ${unit}${n === 1 ? '' : 's'}`; };
+const locked = ms => json({ error: `Too many wrong tries. Try again in ${waitText(ms)}.`, retryAfter: Math.ceil(ms / 1000) }, 429);
+/** Counts a try as wrong before the password is checked, so many tries at once can't slip through. */
+async function countTry(env, ip, name) {
+  const now = Date.now(), net = ip.includes(':') ? ip.split(':').slice(0, 4).join(':') : ip, mine = `${net} ${name}`, all = `* ${name}`;
+  const until = async () => (await env.DB.prepare('SELECT max(until) AS until FROM locks WHERE key IN (?, ?)').bind(mine, all).first()).until ?? 0;
+  const before = await until();
+  if (before > now) return { wait: before - now };
+  const count = (key, free, only) => env.DB.prepare(`INSERT INTO locks VALUES (?1, 1, 0, ?2) ON CONFLICT (key) DO UPDATE SET at = ?2,
+    fails = CASE WHEN at < ?3 THEN 1 ELSE fails + 1 END,
+    until = ?2 + CASE WHEN at < ?3 THEN 0 ELSE json_extract(?4, '$[' || CAST(min(max(fails + 1 - ?5, 0), ${LOCKS.length - 1}) AS INTEGER) || ']') END ${only} RETURNING until`).bind(key, now, now - LOCK_MEMORY, JSON.stringify(LOCKS), free);
+  const counted = await count(mine, FREE_TRIES, 'WHERE until <= ?2').first();
+  if (!counted) return { wait: Math.max(1000, await until() - now) };
+  const everywhere = await count(all, FREE_TRIES_ANYWHERE, '').first();
+  return { next: Math.max(0, counted.until - now, everywhere.until - now), clear: () => env.DB.prepare('DELETE FROM locks WHERE key IN (?, ?)').bind(mine, all).run() };
+}
+
 const hexOf = (v, n) => typeof v === 'string' && v.length === n && /^[0-9a-f]+$/.test(v);
 const BAD = 'That data could not be read.';
 const cleanName = v => typeof v === 'string' && /^[a-z0-9][a-z0-9._-]{2,29}$/.test(v.trim().toLowerCase()) ? v.trim().toLowerCase() : null;
@@ -37,7 +58,7 @@ const sessionHash = async request => sha256((request.headers.get('authorization'
 function validRecord(r) {
   return r && typeof r.id === 'string' && r.id.length > 0 && r.id.length <= 100 && TYPES.has(r.type)
     && Number.isSafeInteger(r.updatedAt) && typeof r.deleted === 'boolean'
-    && r.data && typeof r.data === 'object' && !Array.isArray(r.data) && JSON.stringify(r.data).length <= 2000;
+    && r.data && typeof r.data === 'object' && !Array.isArray(r.data) && JSON.stringify(r.data).length <= 4000;
 }
 
 async function sync(env, body, user) {
@@ -150,12 +171,13 @@ async function api(request, env) {
     const now = Date.now(), from = now - WINDOW_MS;
     const tries = await env.DB.prepare('SELECT count(*) AS n FROM attempts WHERE ip = ? AND at > ?').bind(ip, from).first();
     if (tries.n >= MAX_TRIES) return fail(429, 'Too many tries. Wait 15 minutes and try again.');
-    const refuse = async message => {
+    const refuse = async (message, next = 0) => {
       await env.DB.batch([
         env.DB.prepare('DELETE FROM attempts WHERE at <= ?').bind(from),
-        env.DB.prepare('INSERT INTO attempts VALUES (?, ?)').bind(ip, now)
+        env.DB.prepare('INSERT INTO attempts VALUES (?, ?)').bind(ip, now),
+        env.DB.prepare('DELETE FROM locks WHERE at < ?').bind(now - LOCK_MEMORY)
       ]);
-      return fail(401, message);
+      return next ? json({ error: `${message} You can try again in ${waitText(next)}.`, retryAfter: Math.ceil(next / 1000) }, 401) : fail(401, message);
     };
     // The browser or phone stretches the password into `key`; only a hash of that is stored.
     if (!hexOf(body.key, 64)) return fail(400, BAD);
@@ -195,18 +217,25 @@ async function api(request, env) {
       const person = await userBy('id', id);
       if (!person) return fail(409, 'This planner isn’t set up yet.');
       await setPassword(id, body.key, '');
+      await env.DB.prepare("DELETE FROM locks WHERE substr(key, instr(key, ' ') + 1) = ?").bind(person.name).run();
       return newSession(env, person);
     }
     if (path === '/api/password') {
       if (!hexOf(body.newKey, 64)) return fail(400, BAD);
-      if (!await same(await sha256(body.key), user.key_hash)) return refuse('That password is not right.');
+      const tried = await countTry(env, ip, user.name);
+      if (tried.wait) return locked(tried.wait);
+      if (!await same(await sha256(body.key), user.key_hash)) return refuse('That password is not right.', tried.next);
+      await tried.clear();
       await setPassword(user.id, body.newKey, session);
       return json({ ok: true });
     }
     // Without a name it's the owner, as before accounts existed.
     const name = cleanName(body.name ?? '');
     const found = body.name === undefined ? await userBy('id', OWNER) : name && await userBy('name', name);
-    if (!await same(await sha256(body.key), found?.key_hash) || !found) return refuse('That username or password is not right.');
+    const tried = await countTry(env, ip, found?.name ?? name ?? '?');
+    if (tried.wait) return locked(tried.wait);
+    if (!await same(await sha256(body.key), found?.key_hash) || !found) return refuse('That username or password is not right.', tried.next);
+    await tried.clear();
     if (found.status === 'waiting') return fail(403, 'Your account is waiting for approval. Try again after the owner approves it.');
     if (found.status !== 'active') return fail(403, 'Your account is paused. Ask the person who runs this site.');
     return newSession(env, found);

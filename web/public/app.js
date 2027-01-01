@@ -41,11 +41,14 @@ function icon(name) {
   return svg;
 }
 
-const settings = () => ({ currency: 'USD', savingsPlan: 0, goalName: '', goalCents: 0, categories: [], hidden: [], icons: {}, remind: REMIND, ...live(store.records(), 'settings')[0]?.data });
+const settings = () => ({ currency: 'USD', savingsPlan: 0, goalName: '', goalCents: 0, categories: [], hidden: [], order: [], icons: {}, remind: REMIND, ...live(store.records(), 'settings')[0]?.data });
 const money = cents => new Intl.NumberFormat(undefined, { style: 'currency', currency: settings().currency, currencyDisplay: 'narrowSymbol' }).format(cents / 100);
 const signed = cents => (cents > 0 ? '+' : cents < 0 ? '−' : '') + money(Math.abs(cents));
-/** The categories to choose from: the usual ones that aren't removed, then the user's own. */
-const categories = (s = settings()) => [...CATEGORIES.filter(c => !s.hidden.includes(c)), ...s.categories];
+/** The categories to choose from, in the user's own order. New ones come last. */
+const categories = (s = settings()) => {
+  const place = c => s.order.includes(c) ? s.order.indexOf(c) : s.order.length;
+  return [...CATEGORIES.filter(c => !s.hidden.includes(c)), ...s.categories].sort((a, b) => place(a) - place(b));
+};
 const plainAmount = cents => cents ? (cents / 100).toFixed(2) : '';
 const monthName = m => new Date(m + '-01T00:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
 const dayName = d => new Date(d + 'T00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
@@ -241,6 +244,40 @@ function categoryForm(existing) {
     if (quick) quick.elements.category.value = saved;
   }, null, existing ? 'Save' : 'Add');
 }
+/** The same tiles as on Home, to drag into another order. Arrow keys work too. */
+function arrangeForm() {
+  const said = h('p', { class: 'muted', role: 'status' }, 'Drag them into the order you want. The first one is picked for you on Home.');
+  const grid = h('div', { class: 'chips arrange' }, categories().map(c => h('button', { type: 'button', class: 'chip', 'data-name': c, 'aria-label': `${c}. Use the arrow keys to move it` }, icon(categoryIcon(c)), h('span', {}, c))));
+  const tiles = () => [...grid.children];
+  let held = null, grabX = 0, grabY = 0;
+  grid.addEventListener('pointerdown', e => {
+    held = e.target.closest('.chip'); if (!held || e.button) { held = null; return; }
+    const r = held.getBoundingClientRect(); grabX = e.clientX - r.left; grabY = e.clientY - r.top;
+    grid.setPointerCapture(e.pointerId); held.classList.add('held');
+  });
+  grid.addEventListener('pointermove', e => {
+    if (!held) return;
+    const { clientX: x, clientY: y } = e;
+    if (y < 90) dialog.scrollBy(0, -12); else if (y > innerHeight - 90) dialog.scrollBy(0, 12);
+    const over = tiles().find(t => { const r = t.getBoundingClientRect(); return t !== held && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; });
+    if (over) { if (tiles().indexOf(over) > tiles().indexOf(held)) over.after(held); else over.before(held); }
+    held.style.transform = 'none';
+    const r = held.getBoundingClientRect();
+    held.style.transform = `translate(${x - grabX - r.left}px, ${y - grabY - r.top}px)`;
+  });
+  const drop = () => { if (held) { held.style.transform = ''; held.classList.remove('held'); held = null; } };
+  grid.addEventListener('pointerup', drop); grid.addEventListener('pointercancel', drop);
+  grid.addEventListener('keydown', e => {
+    const step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key], tile = e.target.closest('.chip');
+    if (!step || !tile) return;
+    e.preventDefault();
+    const next = step < 0 ? tile.previousElementSibling : tile.nextElementSibling;
+    if (!next) return;
+    if (step < 0) next.before(tile); else next.after(tile);
+    tile.focus(); said.textContent = `${tile.dataset.name} is now number ${tiles().indexOf(tile) + 1} of ${tiles().length}.`;
+  });
+  openForm('Arrange categories', [said, grid], () => save('settings', { ...settings(), order: tiles().map(t => t.dataset.name) }, 'settings', 'Your categories are in their new order.', 'tag'));
+}
 function savingForm(sign) {
   const total = summary(store.records(), month).savingsTotal;
   openForm(sign > 0 ? 'Move to savings' : 'Take from savings', [amount('Amount', 'cents', 0),
@@ -375,7 +412,7 @@ function Home(all) {
     const date = dateFor(), id = crypto.randomUUID();
     store.put('expense', { cents, category: v.category, note: '', date }, id);
     toast(`${money(cents)} spent on ${v.category}.${freeNow(date)}`, () => { if (byId(id)) store.remove(byId(id)); }, categoryIcon(v.category), 'warn');
-  } }, h('h2', {}, 'Log spending'),
+  } }, h('div', { class: 'row' }, h('h2', {}, 'Log spending'), h('button', { type: 'button', class: 'plain', onclick: arrangeForm }, 'Arrange')),
   h('fieldset', { class: 'chips' }, h('legend', {}, 'Category'), categories().map((c, i) =>
     h('label', { class: 'chip' }, h('input', { type: 'radio', name: 'category', value: c, defaultChecked: i === 0 }), icon(categoryIcon(c)), h('span', { title: c }, c))), h('button', { type: 'button', class: 'chip new-chip', 'aria-label': 'New category', onclick: () => categoryForm() }, icon('plus'), 'New')),
   h('div', { class: 'add' }, amount('Amount', 'cents', 0), h('button', { class: 'main' }, 'Add')));
@@ -486,11 +523,11 @@ function Savings(all) {
   ];
 }
 const explain = err => err instanceof TypeError ? 'You seem to be offline. Try again when you’re connected.' : err.message;
-const newPassword = label => [field(label, 'password', { type: 'password', required: true, minLength: 12, autocomplete: 'new-password' }),
+const newPassword = label => [field(label, 'password', { type: 'password', required: true, autocomplete: 'new-password' }),
   field('Repeat the password', 'repeat', { type: 'password', required: true, autocomplete: 'new-password' })];
 const MISMATCH = 'The two passwords don’t match.';
 function passwordForm() {
-  openForm('Change password', [field('Current password', 'old', { type: 'password', required: true, autocomplete: 'current-password' }), ...newPassword('New password (12 characters or more)'),
+  openForm('Change password', [field('Current password', 'old', { type: 'password', required: true, autocomplete: 'current-password' }), ...newPassword('New password'),
     h('p', { class: 'muted' }, 'Your other devices will ask you to log in again.')], async v => {
     if (v.password !== v.repeat) return MISMATCH;
     try { await store.changePassword(v.old, v.password); toast('Password changed.'); } catch (err) { return explain(err); }
@@ -629,7 +666,7 @@ function Settings() {
   h('section', {}, h('div', { class: 'row' }, h('h2', {}, 'Spending categories'), addButton('Add', () => { if (!opened.has('categories')) toggleOpen('categories'); categoryForm(); })),
     h('ul', { class: 'list' }, shown.map(c => item(iconTile(categoryIcon(c)), c, '', categories(s).length > 1 && h('button', { class: 'plain danger', 'aria-label': `Remove ${c}`,
     onclick: () => save('settings', s.categories.includes(c) ? { ...s, categories: s.categories.filter(x => x !== c), icons: Object.fromEntries(Object.entries(s.icons).filter(([x]) => x !== c)) } : { ...s, hidden: [...s.hidden, c] }, 'settings', `${c} removed. Past spending keeps it.`, 'trash-2', 'warn') }, 'Remove'), () => categoryForm(c)))),
-    all.length > 3 && h('button', { class: 'more', 'data-key': 'categories', 'aria-expanded': String(opened.has('categories')), onclick: () => toggleOpen('categories') }, opened.has('categories') ? 'Show less' : `Show all ${all.length}`)),
+    h('div', { class: 'buttons' }, all.length > 1 && h('button', { onclick: arrangeForm }, 'Arrange'), all.length > 3 && h('button', { 'data-key': 'categories', 'aria-expanded': String(opened.has('categories')), onclick: () => toggleOpen('categories') }, opened.has('categories') ? 'Show less' : `Show all ${all.length}`))),
   h('section', { class: 'col' }, h('h2', {}, 'Look'),
     h('fieldset', { class: 'segments' }, h('legend', {}, 'Light or dark on this device'), THEMES.map(([value, text, name, said]) => h('label', {}, h('input', { type: 'radio', name: 'theme', value, checked: value === theme,
       onchange: () => { localStorage.setItem('budget-theme', value); applyTheme(); toast(said, null, name, 'info'); } }), icon(name), text)), h('p', { class: 'muted' }, 'Auto follows your device.')),
@@ -673,6 +710,18 @@ setInterval(() => {
   if (mark && !document.hidden && motion() !== 'off' && !document.activeElement?.matches('input, select')) playLogo(mark);
 }, 8000);
 let askedName = '';
+// After too many wrong passwords: the username that has to wait, and until when.
+let lock = { name: '', until: 0 };
+const clock = s => `${s >= 3600 ? Math.floor(s / 3600) + ':' : ''}${String(Math.floor(s / 60) % 60).padStart(s >= 3600 ? 2 : 1, '0')}:${String(s % 60).padStart(2, '0')}`;
+/** Keeps the button off and counting down while the typed username is locked. */
+function countdown(button, text, typedName) {
+  const tick = () => {
+    const left = Math.ceil((lock.until - Date.now()) / 1000), on = left > 0 && typedName() === lock.name;
+    button.disabled = on; button.textContent = on ? `Try again in ${clock(left)}` : text;
+    if (left > 0 && button.isConnected) setTimeout(tick, 1000);
+  };
+  tick();
+}
 function loginScreen(mode) {
   if (mode === 'waiting') return h('main', { class: 'login' }, logo(), h('h1', {}, 'Request sent'),
     h('p', { role: 'status' }, 'The person who runs this site needs to approve you first. After that, log in as ', h('strong', {}, askedName), ' with the password you chose, here or in the phone app.'),
@@ -686,6 +735,7 @@ function loginScreen(mode) {
   }[mode];
   const show = to => () => { screen = to; codeFromLink = ''; render(); };
   const error = h('p', { class: 'warn', role: 'alert' }), button = h('button', { class: 'main' }, action);
+  const typedName = () => form.elements.name?.value.trim().toLowerCase();
   const form = h('form', { onsubmit: async e => {
     e.preventDefault();
     const v = Object.fromEntries(new FormData(form));
@@ -702,13 +752,16 @@ function loginScreen(mode) {
       else await store.login(v.name, v.password);
       ready = true; screen = 'login'; codeFromLink = ''; render();
       toast({ setup: 'Your planner is ready.', reset: `Password changed. You’re logged in as ${store.user().name}.`, login: 'Welcome back.' }[mode]);
-    } catch (err) { error.textContent = explain(err); button.disabled = false; }
+    } catch (err) {
+      error.textContent = explain(err); button.disabled = false;
+      if (mode === 'login' && err.wait) { lock = { name: typedName(), until: Date.now() + err.wait * 1000 }; countdown(button, action, typedName); }
+    }
   } },
   mode === 'join' && field('Your name, so the owner knows who you are', 'about', { required: true, maxLength: 60, autocomplete: 'name' }),
   isNew && mode !== 'join' && field({ setup: 'Setup code', reset: 'Reset code or setup code' }[mode], 'code', { required: true, autocomplete: 'off', value: codeFromLink }),
   mode !== 'reset' && nameField(mode === 'login' ? store.user()?.name || askedName : ''),
   creates && field('Currency', 'currency', { required: true, value: Intl.DateTimeFormat().resolvedOptions().timeZone === 'Asia/Manila' ? 'PHP' : 'USD' }, currencies()),
-  ...(isNew ? newPassword('Choose a password (12 characters or more)') : [field('Password', 'password', { type: 'password', required: true, autocomplete: 'current-password' })]),
+  ...(isNew ? newPassword('Choose a password') : [field('Password', 'password', { type: 'password', required: true, autocomplete: 'current-password' })]),
   error, button,
   mode === 'login' && h('button', { type: 'button', class: 'plain', onclick: show('reset') }, 'Forgot your password?'),
   mode === 'login' && h('button', { type: 'button', class: 'plain', onclick: show('join') }, 'Ask for an account'),
@@ -717,6 +770,8 @@ function loginScreen(mode) {
     const n = store.pendingCount();
     if (confirm(n ? `${n === 1 ? '1 entry hasn’t' : `${n} entries haven’t`} synced and will be lost. Remove everything from this device?` : 'Remove this account’s entries from this device? They stay in the account.')) store.logout().then(boot);
   } }, `Remove ${store.user()?.name ?? 'this account'} from this device`));
+  if (mode === 'login' && lock.until > Date.now()) queueMicrotask(() => countdown(button, action, typedName));
+  form.elements.name?.addEventListener('input', () => { if (mode === 'login' && lock.until > Date.now()) countdown(button, action, typedName); });
   return h('main', { class: 'login' }, logo(), h('h1', {}, title), intro && h('p', { class: 'muted' }, intro), form);
 }
 // Links look like /#join or /#reset=CODE. The part after # is never sent to a server.

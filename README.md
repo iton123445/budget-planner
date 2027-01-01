@@ -11,6 +11,12 @@ In `web/`: `npm ci`, `npx wrangler login`, `npx wrangler d1 create budget-planne
 
 The first account is the owner's. Anyone can ask for an account at `/#join`, but it stays locked until the owner approves it under People, where they can also pause or remove accounts and make password reset links. Everyone's entries are separate. Set up before approval existed? Run `upgrade-to-approval.sql` once. Set up before accounts existed? Run `schema.sql`, then `upgrade-to-accounts.sql`.
 
+Updating from an older version? Run `schema.sql` again; it only adds what is missing.
+
+Three wrong passwords in a row lock login for 30 seconds, and each one after that for longer, up to 2 hours.
+
+For your own phone app, add the website's address as the `SITE_URL` secret on GitHub, so people only type a username and password.
+
 Keep the setup code: it also resets a forgotten password. Lost it? Run `npx wrangler secret put SETUP_CODE` again.
 
 ## Work on it
