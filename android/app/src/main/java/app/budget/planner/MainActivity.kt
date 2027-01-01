@@ -832,6 +832,27 @@ private fun LazyListScope.savings(records: List<Record>, month: String, money: M
     }
 }
 
+/** Whether Settings lists every category or only the first two. */
+private var allCategories by mutableStateOf(false)
+
+/** A row that opens to show more, so Settings stays short. */
+@Composable
+private fun Fold(icon: Int, title: String, sub: String, inside: @Composable ColumnScope.() -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val turn by animateFloatAsState(if (open) 90f else 0f, label = "turn")
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClickLabel = if (open) "Hide" else "Show") { open = !open }.padding(vertical = 10.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+            IconTile(icon)
+            Column(Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.SemiBold)
+                Text(sub, color = LocalPalette.current.muted, fontSize = 15.sp, lineHeight = 21.sp)
+            }
+            Icon(painterResource(R.drawable.ic_chevron_right), null, Modifier.size(22.dp).rotate(turn))
+        }
+        AnimatedVisibility(open) { Column(Modifier.padding(bottom = 16.dp), Arrangement.spacedBy(8.dp), content = inside) }
+    }
+}
+
 private fun LazyListScope.settings(records: List<Record>, pending: Int, user: User?, money: Money, actions: Actions, logout: () -> Unit) {
     item("title") { Title("Salary days", "Add") { actions.open(Form.Payday(null)) } }
     val paydays = records.live("payday")
@@ -840,9 +861,10 @@ private fun LazyListScope.settings(records: List<Record>, pending: Int, user: Us
         Entry(Modifier.animateItem(), { IconTile(R.drawable.ic_wallet, true) }, r.str("name"), "${scheduleText(r)}. Reminder ${if (r.flag("notify")) "on" else "off"}.", money(r.cents),
             LocalPalette.current.ink, onClick = { actions.open(Form.Payday(r)) })
     }
-    item("categories-title") { Title("Spending categories", "Add") { actions.open(Form.Category()) } }
+    item("categories-title") { Title("Spending categories", "Add") { allCategories = true; actions.open(Form.Category()) } }
     val names = categories(records)
-    items(names, { "category-$it" }) { name ->
+    val long = names.size > 3
+    items(if (long && !allCategories) names.take(2) else names, { "category-$it" }) { name ->
         Entry(Modifier.animateItem(), { IconTile(categoryIcon(name, records)) }, name, null, "", LocalPalette.current.ink, onClick = { actions.open(Form.Category(name)) }, button = if (names.size == 1) null else ({
             TextButton({
                 val own = settingList(records, "categories")
@@ -851,47 +873,22 @@ private fun LazyListScope.settings(records: List<Record>, pending: Int, user: Us
             }, Modifier.semantics { contentDescription = "Remove $name" }) { Text("Remove", color = LocalPalette.current.warn) }
         }))
     }
-    item("reminders") {
-        val on = remindDays(records)
-        Title("Bill reminders")
-        Text("When this phone reminds you, at about 9 in the morning. Overdue bills remind you every day.", color = LocalPalette.current.muted)
-        @OptIn(ExperimentalLayoutApi::class)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for ((n, label) in listOf(14 to "2 weeks before", 7 to "1 week before", 5 to "5 days before", 3 to "3 days before", 2 to "2 days before", 1 to "1 day before", 0 to "On the day")) FilterChip(n in on, {
-                val next = if (n in on) on - n else (on + n).sortedDescending()
-                actions.save("settings", "settings", "Reminder ${if (n in on) "off" else "on"}: ${label.lowercase()}.", R.drawable.ic_receipt_text,
-                    JsonObject(settingsOf(records) + ("remind" to JsonArray(next.map { JsonPrimitive(it) }))), Tone.INFO)
-            }, { Text(label) })
-        }
-    }
-    item("general") {
+    if (long) item("categories-more") { FilledTonalButton({ allCategories = !allCategories }, Modifier.animateItem().fillMaxWidth()) { Text(if (allCategories) "Show less" else "Show all ${names.size}") } }
+    item("look") {
         var choosing by remember { mutableStateOf(false) }
-        var leaving by remember { mutableStateOf(false) }
-        var clearing by remember { mutableStateOf(false) }
-        Title("General")
         val context = LocalContext.current
-        Text("Light or dark on this phone", Modifier.padding(bottom = 4.dp), fontWeight = FontWeight.SemiBold)
-        @OptIn(ExperimentalLayoutApi::class)
-        FlowRow(Modifier.padding(bottom = 8.dp), Arrangement.spacedBy(8.dp)) {
-            for ((key, label) in listOf("device" to "Same as my phone", "light" to "Light", "dark" to "Dark")) FilterChip(Look.theme == key, {
-                Look.choose(context, key)
-                actions.say(when (key) { "light" -> "Light mode is on."; "dark" -> "Dark mode is on."; else -> "Colors now follow your phone." }, R.drawable.ic_settings, Tone.INFO)
-            }, { Text(label) })
+        Title("Look")
+        @OptIn(ExperimentalMaterial3Api::class)
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            listOf(Triple("device", "Auto", R.drawable.ic_smartphone), Triple("light", "Light", R.drawable.ic_sun), Triple("dark", "Dark", R.drawable.ic_moon)).forEachIndexed { i, (key, label, icon) ->
+                SegmentedButton(Look.theme == key, {
+                    Look.choose(context, key)
+                    actions.say(when (key) { "light" -> "Light mode is on."; "dark" -> "Dark mode is on."; else -> "Colors now follow your phone." }, icon, Tone.INFO)
+                }, SegmentedButtonDefaults.itemShape(i, 3), icon = { Icon(painterResource(icon), null, Modifier.size(18.dp)) }) { Text(label) }
+            }
         }
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton({ choosing = true }, Modifier.fillMaxWidth().height(52.dp)) { Text("Currency: ${money.code}") }
-            Empty("This planner only tracks money. It never connects to your bank.")
-            Text("Backup", fontWeight = FontWeight.Bold)
-            Text("Saves every entry to a file. Anyone who has the file can read it, so keep it somewhere private.", color = LocalPalette.current.muted)
-            OutlinedButton(actions.backup, Modifier.fillMaxWidth()) { Text("Save a backup") }
-            OutlinedButton(actions.restore, Modifier.fillMaxWidth()) { Text("Restore a backup") }
-            if (user != null) Text("Logged in as ${user.name}", fontWeight = FontWeight.Bold)
-            Empty(if (user?.owner == true) "To change your password or manage people, open the website." else "To change your username or password, open Settings on the website.")
-            OutlinedButton({ if (pending > 0) leaving = true else logout() }) { Text("Log out") }
-            Text("Clear data", fontWeight = FontWeight.Bold)
-            Text("Delete one month, a whole year or everything. This can\u2019t be undone.", color = LocalPalette.current.muted)
-            OutlinedButton({ clearing = true }, Modifier.fillMaxWidth()) { Text("Clear data", color = MaterialTheme.colorScheme.error) }
-        }
+        Text("Auto follows your phone.", Modifier.padding(vertical = 8.dp), color = LocalPalette.current.muted)
+        OutlinedButton({ choosing = true }, Modifier.fillMaxWidth().height(52.dp)) { Text("Currency: ${money.code}") }
         if (choosing) AlertDialog({ choosing = false }, confirmButton = { TextButton({ choosing = false }) { Text("Cancel") } }, title = { Text("Currency") }, text = {
             LazyColumn {
                 items(java.util.Currency.getAvailableCurrencies().sortedBy { it.currencyCode }) { c ->
@@ -902,6 +899,37 @@ private fun LazyListScope.settings(records: List<Record>, pending: Int, user: Us
                 }
             }
         })
+    }
+    item("reminders") {
+        val on = remindDays(records)
+        val choices = listOf(14 to "2 weeks before", 7 to "1 week before", 5 to "5 days before", 3 to "3 days before", 2 to "2 days before", 1 to "1 day before", 0 to "On the day")
+        Title("More")
+        Fold(R.drawable.ic_bell, "Bill reminders", choices.filter { it.first in on }.joinToString(", ") { it.second.lowercase() }.replaceFirstChar { it.uppercase() }.ifEmpty { "Only for overdue bills" }) {
+        Text("When this phone reminds you, at about 9 in the morning. Overdue bills remind you every day.", color = LocalPalette.current.muted)
+        @OptIn(ExperimentalLayoutApi::class)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for ((n, label) in choices) FilterChip(n in on, {
+                val next = if (n in on) on - n else (on + n).sortedDescending()
+                actions.save("settings", "settings", "Reminder ${if (n in on) "off" else "on"}: ${label.lowercase()}.", R.drawable.ic_receipt_text,
+                    JsonObject(settingsOf(records) + ("remind" to JsonArray(next.map { JsonPrimitive(it) }))), Tone.INFO)
+            }, { Text(label) })
+        }
+        }
+    }
+    item("general") {
+        var leaving by remember { mutableStateOf(false) }
+        var clearing by remember { mutableStateOf(false) }
+        Fold(R.drawable.ic_shield, "Your data", "Back up, restore or clear") {
+            Text("A backup saves every entry to a file. Anyone who has the file can read it, so keep it somewhere private.", color = LocalPalette.current.muted)
+            OutlinedButton(actions.backup, Modifier.fillMaxWidth()) { Text("Save a backup") }
+            OutlinedButton(actions.restore, Modifier.fillMaxWidth()) { Text("Restore a backup") }
+            OutlinedButton({ clearing = true }, Modifier.fillMaxWidth()) { Text("Clear data", color = MaterialTheme.colorScheme.error) }
+        }
+        Fold(R.drawable.ic_users, "Your account", if (user != null) "Logged in as ${user.name}" else "Log out") {
+            Text(if (user?.owner == true) "To change your password or manage people, open the website." else "To change your username or password, open Settings on the website.", color = LocalPalette.current.muted)
+            OutlinedButton({ if (pending > 0) leaving = true else logout() }, Modifier.fillMaxWidth()) { Text("Log out") }
+        }
+        Empty("This planner only tracks money. It never connects to your bank.")
         if (clearing) {
             var typed by remember { mutableStateOf("") }
             // null: nothing chosen yet, "": everything.

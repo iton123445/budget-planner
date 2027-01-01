@@ -604,37 +604,53 @@ function clearForm() {
 const REMIND_CHOICES = [[14, '2 weeks before'], [7, '1 week before'], [5, '5 days before'], [3, '3 days before'], [2, '2 days before'], [1, '1 day before'], [0, 'On the day']];
 const currencyNames = new Intl.DisplayNames(undefined, { type: 'currency' });
 const currencies = () => Intl.supportedValuesOf('currency');
+// Parts of Settings someone opened. They close again when the page is reloaded.
+const opened = new Set();
+function toggleOpen(key) {
+  if (!opened.delete(key)) opened.add(key);
+  render();
+  root.querySelector(`[data-key=${key}]`)?.focus();
+}
+/** A row that opens to show more, so Settings stays short. */
+function fold(key, name, title, sub, ...inside) {
+  const isOpen = opened.has(key);
+  return h('div', { class: isOpen ? 'fold open' : 'fold' },
+    h('h2', {}, h('button', { class: 'fold-row', 'data-key': key, 'aria-expanded': String(isOpen), onclick: () => toggleOpen(key) }, iconTile(name), h('span', { class: 'what' }, title, h('small', {}, sub)), icon('chevron-right'))),
+    isOpen && h('div', { class: 'col tight inside' }, inside));
+}
+const THEMES = [['device', 'Auto', 'smartphone', 'Colors now follow your device.'], ['light', 'Light', 'sun', 'Light mode is on.'], ['dark', 'Dark', 'moon', 'Dark mode is on.']];
 function Settings() {
-  const s = settings();
-  const paydays = live(store.records(), 'payday');
+  const s = settings(), paydays = live(store.records(), 'payday'), all = categories(s);
+  const shown = all.length <= 3 || opened.has('categories') ? all : all.slice(0, 2), reminders = REMIND_CHOICES.filter(([n]) => s.remind.includes(n)).map(([, text]) => text);
+  const theme = localStorage.getItem('budget-theme') || 'device';
   return [h('section', {}, h('div', { class: 'row' }, h('h2', {}, 'Salary days'), addButton('Add', () => paydayForm())),
     paydays.length ? h('ul', { class: 'list' }, paydays.map(r => flash(item(iconTile('wallet', 'good'), r.data.name, `${scheduleText(r.data)}. ${r.data.notify ? 'Reminder on' : 'Reminder off'}.`, amountText(money(r.data.cents)), () => paydayForm(r)), r)))
       : h('p', { class: 'empty' }, 'Add the days you get paid, like every Friday or the 15th and 30th. They’ll show up in your income.')),
-  section('Spending categories', categories(s).map(c => item(iconTile(categoryIcon(c)), c, '', categories(s).length > 1 && h('button', { class: 'plain danger', 'aria-label': `Remove ${c}`,
-    onclick: () => save('settings', s.categories.includes(c) ? { ...s, categories: s.categories.filter(x => x !== c), icons: Object.fromEntries(Object.entries(s.icons).filter(([x]) => x !== c)) } : { ...s, hidden: [...s.hidden, c] }, 'settings', `${c} removed. Past spending keeps it.`, 'trash-2', 'warn') }, 'Remove'), () => categoryForm(c))),
-  '', addButton('Add', () => categoryForm())),
-  h('section', { class: 'col tight' }, h('h2', {}, 'Bill reminders'), h('p', { class: 'muted' }, 'When your phone reminds you. Overdue bills remind you every day.'),
-    h('fieldset', { class: 'chips', 'aria-label': 'Bill reminders' }, REMIND_CHOICES.map(([n, text]) => h('label', { class: 'chip' }, h('input', { type: 'checkbox', checked: s.remind.includes(n),
+  h('section', {}, h('div', { class: 'row' }, h('h2', {}, 'Spending categories'), addButton('Add', () => { if (!opened.has('categories')) toggleOpen('categories'); categoryForm(); })),
+    h('ul', { class: 'list' }, shown.map(c => item(iconTile(categoryIcon(c)), c, '', categories(s).length > 1 && h('button', { class: 'plain danger', 'aria-label': `Remove ${c}`,
+    onclick: () => save('settings', s.categories.includes(c) ? { ...s, categories: s.categories.filter(x => x !== c), icons: Object.fromEntries(Object.entries(s.icons).filter(([x]) => x !== c)) } : { ...s, hidden: [...s.hidden, c] }, 'settings', `${c} removed. Past spending keeps it.`, 'trash-2', 'warn') }, 'Remove'), () => categoryForm(c)))),
+    all.length > 3 && h('button', { class: 'more', 'data-key': 'categories', 'aria-expanded': String(opened.has('categories')), onclick: () => toggleOpen('categories') }, opened.has('categories') ? 'Show less' : `Show all ${all.length}`)),
+  h('section', { class: 'col' }, h('h2', {}, 'Look'),
+    h('fieldset', { class: 'segments' }, h('legend', {}, 'Light or dark on this device'), THEMES.map(([value, text, name, said]) => h('label', {}, h('input', { type: 'radio', name: 'theme', value, checked: value === theme,
+      onchange: () => { localStorage.setItem('budget-theme', value); applyTheme(); toast(said, null, name, 'info'); } }), icon(name), text)), h('p', { class: 'muted' }, 'Auto follows your device.')),
+    h('label', { class: 'check between' }, icon('zap'), h('span', { class: 'what' }, 'Animations'), h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: !calm(),
+      onchange: e => { localStorage.setItem('budget-motion', e.target.checked ? 'on' : 'off'); applyMotion(); toast(e.target.checked ? 'Animations are on.' : 'Animations are off.', null, 'zap', 'info'); } })),
+    field('Currency', 'currency', { value: s.currency, onchange: e => save('settings', { ...s, currency: e.target.value }, 'settings', `Amounts now show in ${e.target.value}.`, 'wallet') }, currencies())),
+  h('section', { class: 'folds' }, h('h2', {}, 'More'),
+    fold('reminders', 'bell', 'Bill reminders', reminders.length ? joined(reminders.map((t, i) => i ? t.toLowerCase() : t)) : 'Only for overdue bills', h('p', { class: 'muted' }, 'When your phone reminds you. Overdue bills remind you every day.'),
+      h('fieldset', { class: 'chips', 'aria-label': 'Bill reminders' }, REMIND_CHOICES.map(([n, text]) => h('label', { class: 'chip' }, h('input', { type: 'checkbox', checked: s.remind.includes(n),
       onchange: e => save('settings', { ...s, remind: e.target.checked ? [...s.remind, n].sort((a, b) => b - a) : s.remind.filter(x => x !== n) }, 'settings', e.target.checked ? `Reminder on: ${text.toLowerCase()}.` : `Reminder off: ${text.toLowerCase()}.`, 'receipt-text', 'info') }), text)))),
-  h('section', { class: 'col' }, h('h2', {}, 'General'),
-    field('Currency', 'currency', { value: s.currency, onchange: e => save('settings', { ...s, currency: e.target.value }, 'settings', `Amounts now show in ${e.target.value}.`, 'wallet') }, currencies()),
-    h('label', {}, 'Light or dark on this device', h('select', { onchange: e => { localStorage.setItem('budget-theme', e.target.value); applyTheme(); toast({ light: 'Light mode is on.', dark: 'Dark mode is on.', device: 'Colors now follow your device.' }[e.target.value], null, 'settings', 'info'); } },
-      [['device', 'Same as my device'], ['light', 'Light'], ['dark', 'Dark']].map(([value, text]) => h('option', { value, selected: value === (localStorage.getItem('budget-theme') || 'device') }, text)))),
-    h('label', {}, 'Animations on this device', h('select', { onchange: e => { localStorage.setItem('budget-motion', e.target.value); applyMotion(); toast({ on: 'Animations are on.', off: 'Animations are off.', device: 'Animations now follow your device.' }[e.target.value], null, 'settings', 'info'); } },
-      [['device', 'Same as my device'], ['on', 'On'], ['off', 'Off']].map(([value, text]) => h('option', { value, selected: value === motion() }, text)))),
-    h('p', { class: 'muted' }, 'This planner only tracks money. It never connects to your bank.'),
-    h('div', { class: 'col tight' }, h('h2', {}, 'Backup'), h('p', { class: 'muted' }, 'Saves every entry to a file. Anyone who has the file can read it, so keep it somewhere private.'),
+    fold('data', 'shield', 'Your data', 'Back up, restore or clear', h('p', { class: 'muted' }, 'A backup saves every entry to a file. Anyone who has the file can read it, so keep it somewhere private.'),
       h('div', { class: 'buttons' }, h('button', { onclick: downloadBackup }, 'Download backup'), h('button', { onclick: () => {
         h('input', { type: 'file', accept: '.json,application/json', onchange: e => { if (e.target.files[0]) restoreBackup(e.target.files[0]); } }).click();
-      } }, 'Restore a backup'))),
-    h('div', { class: 'col tight' }, h('h2', {}, 'Your account'), store.user() && h('p', {}, 'Logged in as ', h('strong', {}, store.user().name), '.'),
-    h('div', { class: 'buttons' }, store.user() && h('button', { onclick: renameForm }, 'Change username'), h('button', { onclick: passwordForm }, 'Change password'), h('button', { onclick: () => {
+      } }, 'Restore a backup'), h('button', { class: 'danger', onclick: clearForm }, 'Clear data'))),
+    fold('account', 'users', 'Your account', store.user() ? `Logged in as ${store.user().name}` : 'Username, password and log out',
+      h('div', { class: 'buttons' }, store.user() && h('button', { onclick: renameForm }, 'Change username'), h('button', { onclick: passwordForm }, 'Change password'), h('button', { onclick: () => {
       const n = store.pendingCount();
       if (n && !confirm(`${plural(n, 'entry').replace('entrys', 'entries')} not synced yet will be lost. Log out anyway?`)) return;
       tab = 'Home'; cameFrom = ''; places = {}; people = null; store.logout().then(boot).then(() => toast('You’re logged out.', null, 'check', 'info'));
-    } }, 'Log out'))),
-    h('div', { class: 'col tight' }, h('h2', {}, 'Clear data'), h('p', { class: 'muted' }, 'Delete one month, a whole year or everything. This can’t be undone.'),
-      h('div', { class: 'buttons' }, h('button', { class: 'danger', onclick: clearForm }, 'Clear data'))))];
+    } }, 'Log out')))),
+  h('p', { class: 'muted' }, 'This planner only tracks money. It never connects to your bank.')];
 }
 
 // mode: 'login', 'setup' (first time), 'join' (ask for an account), 'waiting' (asked) or 'reset' (forgotten password)
