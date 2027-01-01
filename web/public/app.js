@@ -165,7 +165,7 @@ function dayPicker(unit, chosen) {
   const chip = (value, text, on) => h('label', { class: 'chip' }, h('input', { type: 'checkbox', name: 'day', value, checked: on }), text);
   const box = h('fieldset', { class: 'chips' });
   const draw = (unit, chosen) => {
-    box.className = unit === 'month' ? 'chips dates' : 'chips';
+    box.className = unit === 'month' ? 'chips dates' : 'chips days';
     box.replaceChildren(h('legend', {}, unit === 'month' ? 'On these dates' : 'On these days'),
       ...(unit === 'month' ? Array.from({ length: 31 }, (_, i) => chip(i + 1, String(i + 1), chosen.includes(i + 1))) : WEEK.map(n => chip(n, weekday(n, 'short'), chosen.includes(n)))),
       ...(unit === 'month' ? [h('p', { class: 'muted' }, 'In shorter months, 29 to 31 means the last day.')] : []));
@@ -377,7 +377,7 @@ function Home(all) {
     toast(`${money(cents)} spent on ${v.category}.${freeNow(date)}`, () => { if (byId(id)) store.remove(byId(id)); }, categoryIcon(v.category), 'warn');
   } }, h('h2', {}, 'Log spending'),
   h('fieldset', { class: 'chips' }, h('legend', {}, 'Category'), categories().map((c, i) =>
-    h('label', { class: 'chip' }, h('input', { type: 'radio', name: 'category', value: c, defaultChecked: i === 0 }), icon(categoryIcon(c)), c)), h('button', { type: 'button', class: 'chip new-chip', onclick: () => categoryForm() }, icon('plus'), 'New category')),
+    h('label', { class: 'chip' }, h('input', { type: 'radio', name: 'category', value: c, defaultChecked: i === 0 }), icon(categoryIcon(c)), h('span', { title: c }, c))), h('button', { type: 'button', class: 'chip new-chip', 'aria-label': 'New category', onclick: () => categoryForm() }, icon('plus'), 'New')),
   h('div', { class: 'add' }, amount('Amount', 'cents', 0), h('button', { class: 'main' }, 'Add')));
   quick.elements.cents.addEventListener('input', e => e.target.setCustomValidity(''));
 
@@ -396,9 +396,9 @@ function Home(all) {
       h('div', { class: 'buttons' }, h('button', { class: 'main', onclick: () => choose('save') }, 'Move to savings'),
         h('button', { onclick: () => choose('carry') }, 'Carry it over'))),
     waiting.length > 0 && h('section', { class: 'notice payday' }, h('h2', {}, waiting.some(r => r.data.salary && r.data.date === today()) ? 'It’s salary day' : 'Did this money arrive?'),
-      waiting.slice(0, 2).map(r => h('div', { class: 'row' }, h('div', { class: 'what' }, h('strong', {}, r.data.name), h('small', {}, `${money(r.data.cents)}, ${dayName(r.data.date)}`)),
-        h('button', { class: 'plain', 'aria-label': `Change ${r.data.name}`, onclick: () => incomeForm(r) }, 'Change'),
-        h('button', { class: 'main', 'aria-label': `Received ${r.data.name}`, onclick: () => receive(r) }, 'Received'))),
+      waiting.slice(0, 2).map(r => h('div', { class: 'col tight' }, h('div', { class: 'what' }, h('strong', {}, r.data.name), h('small', {}, `${money(r.data.cents)}, ${dayName(r.data.date)}`)),
+        h('div', { class: 'buttons' }, h('button', { 'aria-label': `Change ${r.data.name}`, onclick: () => incomeForm(r) }, 'Change'),
+          h('button', { class: 'main', 'aria-label': `Received ${r.data.name}`, onclick: () => receive(r) }, 'Received')))),
       waiting.length > 2 && h('button', { onclick: () => go('Money', true) }, `See all ${waiting.length}`)),
     putAside && h('section', { class: 'notice payday' }, h('h2', {}, 'Time to save'),
       h('p', {}, h('strong', {}, money(putAside.cents)), putAside.skip.length > 1 ? ` for ${putAside.skip.length} saving days, up to ${dayName(putAside.date)}.` : ` for ${dayName(putAside.date)}.`),
@@ -480,7 +480,7 @@ function Savings(all) {
       h('p', { class: 'muted' }, s.goalCents > 0 ? `${Math.max(0, Math.floor(total / s.goalCents * 100))}% of ${money(s.goalCents)}${s.goalName ? ` for ${s.goalName}` : ''}.` : 'Set a goal to see your progress.',
         s.savingsPlan > 0 ? ` You plan to save ${money(s.savingsPlan)} ${s.savingsSchedule ? scheduleText(s.savingsSchedule).replace('Every', 'every') : 'each month'}${s.savingsStart ? ` from ${fullDate(s.savingsStart)}` : ''}${s.savingsEnd ? ` until ${fullDate(s.savingsEnd)}` : ''}.` : ''),
       s.savingsPlan > 0 && h('p', { class: 'total' }, `${monthName(month)}: ${money(Math.max(0, now.saved))} saved, ${money(now.reserve)} not saved yet.`),
-      h('div', { class: 'buttons' }, h('button', { class: 'main', onclick: () => savingForm(1) }, 'Move to savings'), h('button', { onclick: () => savingForm(-1), disabled: total <= 0 }, 'Take from savings'))),
+      h('div', { class: 'buttons stack' }, h('button', { class: 'main', onclick: () => savingForm(1) }, 'Move to savings'), h('button', { onclick: () => savingForm(-1), disabled: total <= 0 }, 'Take from savings'))),
     section('History', list.map(r => flash(item(iconTile('piggy-bank', r.data.cents > 0 ? 'good' : ''), r.data.cents < 0 ? 'Taken out' : r.data.leftover ? 'Month’s leftover' : 'Saved', `${dayName(r.data.date)}`,
       [inOut(r.data.cents), h('button', { class: 'plain danger', 'aria-label': `Delete entry of ${money(r.data.cents)}`, onclick: () => removeWithUndo(r, 'Savings entry deleted.') }, 'Delete')]), r)), 'Nothing saved yet.')
   ];

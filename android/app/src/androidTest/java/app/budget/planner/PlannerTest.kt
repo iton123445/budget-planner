@@ -91,8 +91,8 @@ class PlannerTest {
     /** Runs second: a phone paid over 8 months, then clearing everything and restoring it. */
     @Test fun test2TrackAPlanThenClear() {
         big("1,050.00")
-        app.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("New category"))
-        app.onNodeWithText("New category").performClick()
+        app.onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription("New category"))
+        app.onNodeWithContentDescription("New category").performClick()
         app.onNode(hasText("Name") and hasSetTextAction()).performTextInput("Pets")
         app.onNodeWithContentDescription("Pets").performScrollTo().performClick()
         picture("icons")

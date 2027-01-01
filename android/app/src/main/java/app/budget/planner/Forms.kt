@@ -1,7 +1,7 @@
 package app.budget.planner
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -24,7 +24,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.*
 import java.time.*
@@ -104,16 +107,16 @@ object KeepSheetStill : NestedScrollConnection {
 @Composable
 private fun IconPicker(chosen: String, choose: (String) -> Unit) {
     Text("Icon (optional)", fontWeight = FontWeight.SemiBold)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        val p = LocalPalette.current
-        for (name in listOf("") + ICONS.keys) {
+    val p = LocalPalette.current
+    val names = listOf("") + ICONS.keys
+    SameSize(6, names.size) { i, size ->
+            val name = names[i]
             val on = chosen == name
-            Box(Modifier.height(48.dp).widthIn(min = 48.dp).clip(RoundedCornerShape(14.dp)).background(if (on) p.ink else p.bg).selectable(on, role = Role.RadioButton) { choose(name) }
+            Box(size.heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp)).background(if (on) p.ink else p.bg).selectable(on, role = Role.RadioButton) { choose(name) }
                 .semantics { contentDescription = ICONS[name]?.first ?: "No icon" }, Alignment.Center) {
                 val icon = pickedIcon(name)
-                if (icon == null) Text("None", Modifier.padding(horizontal = 12.dp), color = if (on) p.bg else p.ink) else Icon(painterResource(icon), null, Modifier.size(22.dp), tint = if (on) p.bg else p.ink)
+                if (icon == null) Text("None", fontSize = 14.sp, maxLines = 1, color = if (on) p.bg else p.ink) else Icon(painterResource(icon), null, Modifier.size(22.dp), tint = if (on) p.bg else p.ink)
             }
-        }
     }
 }
 
@@ -133,15 +136,36 @@ private fun Sheet(title: String, close: () -> Unit, save: () -> String?, saveTex
     }
 }
 
+/** Lays things out in equal columns, so choices and buttons that belong together are all the same size. */
+@Composable
+fun SameSize(columns: Int, count: Int, gap: Int = 8, cell: @Composable (Int, Modifier) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(gap.dp)) {
+    for (row in (0 until count).chunked(columns)) Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), Arrangement.spacedBy(gap.dp)) {
+        for (i in row) cell(i, Modifier.weight(1f).fillMaxHeight())
+        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+    }
+}
+
+/** One choice out of several. With an icon, the icon sits above the text. */
+@Composable
+fun Choice(on: Boolean, text: String, modifier: Modifier = Modifier, icon: Int? = null, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Surface(on, onClick, modifier.heightIn(min = if (icon == null) 46.dp else 64.dp), shape = RoundedCornerShape(if (icon == null) 23.dp else 16.dp), color = if (on) p.ink else p.panel,
+        contentColor = if (on) p.bg else p.ink, border = BorderStroke(1.dp, if (on) p.ink else p.line)) {
+        Column(Modifier.padding(horizontal = 4.dp, vertical = 6.dp), Arrangement.spacedBy(4.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+            if (icon != null) Icon(painterResource(icon), null, Modifier.size(20.dp))
+            Text(text, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, maxLines = if (icon == null) 2 else 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
 /** Weekdays or dates of the month to choose. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DayChips(unit: String, days: Set<Int>, change: (Set<Int>) -> Unit) {
     Text(if (unit == "month") "On these dates" else "On these days", fontWeight = FontWeight.SemiBold)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (n in if (unit == "month") (1..31).toList() else WEEK) {
-            FilterChip(n in days, { change(if (n in days) days - n else days + n) }, { Text(if (unit == "month") "$n" else weekday(n, TextStyle.SHORT)) })
-        }
+    val all = if (unit == "month") (1..31).toList() else WEEK
+    SameSize(if (unit == "month") 7 else 4, all.size, if (unit == "month") 6 else 8) { i, size ->
+        val n = all[i]
+        Choice(n in days, if (unit == "month") "$n" else weekday(n, TextStyle.SHORT), size) { change(if (n in days) days - n else days + n) }
     }
     if (unit == "month") Text("In shorter months, 29 to 31 means the last day.", color = LocalPalette.current.muted)
 }
@@ -198,9 +222,8 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
                 Field("Amount", cents, true) { cents = it }
                 DateField(if (r == null) "Due date" else "First due date", due) { due = it }
                 Text("How often", fontWeight = FontWeight.SemiBold)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for ((key, label) in listOf("1" to "Every month", "months" to "For a number of months", "2" to "Every 2 months", "3" to "Every 3 months", "6" to "Every 6 months", "12" to "Every year", "once" to "Just once")) FilterChip(often == key, { often = key }, { Text(label) })
-                }
+                val choices = listOf("1" to "Every month", "months" to "For a number of months", "2" to "Every 2 months", "3" to "Every 3 months", "6" to "Every 6 months", "12" to "Every year", "once" to "Just once")
+                SameSize(2, choices.size) { i, size -> Choice(often == choices[i].first, choices[i].second, size) { often = choices[i].first } }
                 if (often == "months") {
                     Field("Months to pay", months, tooLong = 3, whole = true) { months = it }
                     Text(if (r == null) "Already started? Use your next due date and the months you have left." else "Counted from the first due date.", color = LocalPalette.current.muted)
@@ -252,9 +275,10 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
                 Field("Name", name) { name = it }
                 Field("Amount each time", cents, true) { cents = it }
                 Text("Repeats", fontWeight = FontWeight.SemiBold)
-                Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-                    for (n in 1L..4L) FilterChip(unit == "week" && interval == n, { if (unit != "week") days = setOf(5); unit = "week"; interval = n }, { Text(if (n == 1L) "Every week" else "Every $n weeks") })
-                    FilterChip(unit == "month", { if (unit != "month") days = setOf(15, 30); unit = "month"; interval = 1 }, { Text("Every month") })
+                SameSize(2, 5) { i, size ->
+                    val n = i + 1L
+                    if (n < 5) Choice(unit == "week" && interval == n, if (n == 1L) "Every week" else "Every $n weeks", size) { if (unit != "week") days = setOf(5); unit = "week"; interval = n }
+                    else Choice(unit == "month", "Every month", size) { if (unit != "month") days = setOf(15, 30); unit = "month"; interval = 1 }
                 }
                 DayChips(unit, days) { days = it }
                 DateField("Starting from", from) { from = it }
@@ -348,9 +372,10 @@ fun FormSheet(form: Form, records: List<Record>, startDate: String, close: () ->
                 }
             }) {
                 Text("When to save", fontWeight = FontWeight.SemiBold)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for ((key, label) in listOf("any" to "Any time in the month", "day" to "Every day", "1" to "Every week", "2" to "Every 2 weeks", "3" to "Every 3 weeks", "4" to "Every 4 weeks", "month" to "On dates each month"))
-                        FilterChip(often == key, { if ((often == "month") != (key == "month")) days = if (key == "month") setOf(15, 30) else setOf(5); often = key }, { Text(label) })
+                val choices = listOf("any" to "Any time in the month", "day" to "Every day", "1" to "Every week", "2" to "Every 2 weeks", "3" to "Every 3 weeks", "4" to "Every 4 weeks", "month" to "On dates each month")
+                SameSize(2, choices.size) { i, size ->
+                    val (key, label) = choices[i]
+                    Choice(often == key, label, size) { if ((often == "month") != (key == "month")) days = if (key == "month") setOf(15, 30) else setOf(5); often = key }
                 }
                 if (often != "any" && often != "day") DayChips(if (often == "month") "month" else "week", days) { days = it }
                 Field(if (often == "any") "Save each month" else "Save each time", plan, true) { plan = it }

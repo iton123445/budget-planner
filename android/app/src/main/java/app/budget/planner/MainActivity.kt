@@ -520,15 +520,9 @@ private fun Hero(color: Color, content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 fun CategoryChips(chosen: String, names: List<String>, records: List<Record>, add: (() -> Unit)? = null, choose: (String) -> Unit) {
-    val p = LocalPalette.current
-    @OptIn(ExperimentalLayoutApi::class)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        names.forEach { name ->
-            FilterChip(chosen == name, { choose(name) }, { Text(name) }, leadingIcon = { Icon(painterResource(categoryIcon(name, records)), null, Modifier.size(18.dp)) }, shape = RoundedCornerShape(50),
-                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = p.ink, selectedLabelColor = p.bg, selectedLeadingIconColor = p.bg))
-        }
-        if (add != null) AssistChip(add, { Text("New category") }, leadingIcon = { Icon(painterResource(R.drawable.ic_plus), null, Modifier.size(18.dp)) }, shape = RoundedCornerShape(50),
-            colors = AssistChipDefaults.assistChipColors(labelColor = p.accent, leadingIconContentColor = p.accent))
+    SameSize(3, names.size + if (add != null) 1 else 0) { i, size ->
+        if (i < names.size) Choice(chosen == names[i], names[i], size, categoryIcon(names[i], records)) { choose(names[i]) }
+        else Choice(false, "New", size.semantics { contentDescription = "New category" }, R.drawable.ic_plus) { add?.invoke() }
     }
 }
 
@@ -545,6 +539,14 @@ private fun BillEntry(d: Due, records: List<Record>, money: Money, actions: Acti
 }
 
 /* ---------- screens ---------- */
+/** A main button and another one, the same size. */
+@Composable
+private fun ButtonPair(main: String, onMain: () -> Unit, other: String, onOther: () -> Unit) = SameSize(2, 2) { i, size ->
+    val inside = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+    if (i == 0) Button(onMain, size.heightIn(min = 48.dp), contentPadding = inside) { Text(main, textAlign = TextAlign.Center) }
+    else Button(onOther, size.heightIn(min = 48.dp), contentPadding = inside, colors = ButtonDefaults.buttonColors(LocalPalette.current.line, LocalPalette.current.ink)) { Text(other, textAlign = TextAlign.Center) }
+}
+
 private fun LazyListScope.home(records: List<Record>, month: String, money: Money, actions: Actions) {
     val s = summary(records, month)
     val current = month == monthOf(today())
@@ -554,13 +556,9 @@ private fun LazyListScope.home(records: List<Record>, month: String, money: Mone
     if (current) leftoverPrompt(records, today())?.let { left ->
         item("leftover") {
             fun choose(save: Boolean) = actions.leftover(left.month, left.cents, save, money)
-            Column(Modifier.animateItem().padding(bottom = 16.dp).fillMaxWidth().background(LocalPalette.current.tile, RoundedCornerShape(20.dp)).padding(20.dp), Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.animateItem().padding(bottom = 16.dp).fillMaxWidth().background(LocalPalette.current.goodBg, RoundedCornerShape(20.dp)).padding(20.dp), Arrangement.spacedBy(12.dp)) {
                 Text("You have ${money(left.cents)} left from ${monthName(left.month)}. What should happen to it?", fontWeight = FontWeight.SemiBold)
-                @OptIn(ExperimentalLayoutApi::class)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button({ choose(true) }) { Text("Move to savings") }
-                    TextButton({ choose(false) }) { Text("Carry it over") }
-                }
+                ButtonPair("Move to savings", { choose(true) }, "Carry it over") { choose(false) }
             }
         }
     }
@@ -568,13 +566,12 @@ private fun LazyListScope.home(records: List<Record>, month: String, money: Mone
         Column(Modifier.animateItem().padding(bottom = 16.dp).fillMaxWidth().background(LocalPalette.current.goodBg, RoundedCornerShape(20.dp)).padding(20.dp), Arrangement.spacedBy(8.dp)) {
             Text(if (waiting.any { it.flag("salary") && it.date == today() }) "It\u2019s salary day" else "Did this money arrive?", fontWeight = FontWeight.Bold, fontSize = 18.sp)
             waiting.take(2).forEach { r ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column {
                         Text(r.str("name"), fontWeight = FontWeight.SemiBold)
                         Text("${money(r.cents)}, ${dayName(r.date)}", style = MaterialTheme.typography.bodyMedium)
                     }
-                    TextButton({ actions.open(Form.Income(r)) }) { Text("Change") }
-                    Button({ actions.receive(r, money) }) { Text("Received") }
+                    ButtonPair("Received", { actions.receive(r, money) }, "Change") { actions.open(Form.Income(r)) }
                 }
             }
             if (waiting.size > 2) TextButton({ actions.go("Money") }) { Text("See all ${waiting.size}") }
@@ -585,10 +582,7 @@ private fun LazyListScope.home(records: List<Record>, month: String, money: Mone
             Column(Modifier.animateItem().padding(bottom = 16.dp).fillMaxWidth().background(LocalPalette.current.goodBg, RoundedCornerShape(20.dp)).padding(20.dp), Arrangement.spacedBy(8.dp)) {
                 Text("Time to save", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 Text("${money(due.cents)} for " + if (due.skip.size > 1) "${due.skip.size} saving days, up to ${dayName(due.date)}." else "${dayName(due.date)}.")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button({ actions.putAside(due, money) }) { Text("I saved it") }
-                    TextButton({ actions.skipSaving(due) }) { Text("Skip") }
-                }
+                ButtonPair("I saved it", { actions.putAside(due, money) }, "Skip") { actions.skipSaving(due) }
             }
         }
     }
@@ -906,13 +900,13 @@ private fun LazyListScope.settings(records: List<Record>, pending: Int, user: Us
         Title("More")
         Fold(R.drawable.ic_bell, "Bill reminders", choices.filter { it.first in on }.joinToString(", ") { it.second.lowercase() }.replaceFirstChar { it.uppercase() }.ifEmpty { "Only for overdue bills" }) {
         Text("When this phone reminds you, at about 9 in the morning. Overdue bills remind you every day.", color = LocalPalette.current.muted)
-        @OptIn(ExperimentalLayoutApi::class)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for ((n, label) in choices) FilterChip(n in on, {
+        SameSize(2, choices.size) { i, size ->
+            val (n, label) = choices[i]
+            Choice(n in on, label, size) {
                 val next = if (n in on) on - n else (on + n).sortedDescending()
                 actions.save("settings", "settings", "Reminder ${if (n in on) "off" else "on"}: ${label.lowercase()}.", R.drawable.ic_receipt_text,
                     JsonObject(settingsOf(records) + ("remind" to JsonArray(next.map { JsonPrimitive(it) }))), Tone.INFO)
-            }, { Text(label) })
+            }
         }
         }
     }
@@ -940,7 +934,7 @@ private fun LazyListScope.settings(records: List<Record>, pending: Int, user: Us
                     @Composable fun Choices(title: String, choices: List<Pair<String, String>>) {
                         if (choices.isEmpty()) return
                         Text(title, fontWeight = FontWeight.SemiBold)
-                        Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) { choices.forEach { (key, label) -> FilterChip(what == key, { what = key }, { Text(label) }) } }
+                        Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) { choices.forEach { (key, label) -> Choice(what == key, label, Modifier.width(136.dp)) { what = key } } }
                     }
                     Choices("One month", months.map { it to monthName(it) })
                     Choices("A whole year", months.map { it.take(4) }.distinct().map { it to it })
